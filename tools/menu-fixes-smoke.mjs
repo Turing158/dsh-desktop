@@ -91,9 +91,20 @@ try {
   assert.ok(actions.every(a=>!a.disabled),JSON.stringify(actions))
   assert.ok(actions.every(a=>a.height===28),JSON.stringify(actions))
   pass('existing DSH 0.2 session enables all four actions with 28px menu rows')
-  await until(`Boolean(document.querySelector('${liveMenu} [aria-haspopup="menu"]:not(:disabled)'))`)
-  const parent=`${liveMenu} [aria-haspopup="menu"]`
-  assert.notEqual(await c.evaluate(`getComputedStyle(document.querySelector('${parent}'),'::after').clipPath`),'none')
+  const parent=`${liveMenu} [role="menuitem"][aria-haspopup="menu"]`
+  await until(`Boolean(document.querySelector('${parent}:not(:disabled)'))`)
+  const arrows=await c.evaluate(`Array.from(document.querySelectorAll('${parent}'), row => {
+    const native = row.querySelector(':scope > svg[data-icon^="dsw-icon-chevron-right-"]')
+    const fallback = getComputedStyle(row, '::after')
+    return [
+      native?.getBoundingClientRect().width ? getComputedStyle(native).color : null,
+      fallback.content !== 'none' && fallback.clipPath !== 'none' ? fallback.backgroundColor : null,
+    ].filter(Boolean)
+  })`)
+  for (const colors of arrows) {
+    assert.equal(colors.length,1,'each submenu parent has one arrow')
+    assert.match(colors[0],/^rgb\((65, 118, 230|86, 134, 254)\)$/, 'the arrow uses the theme blue')
+  }
   const p=await c.evaluate(`(()=>{const r=document.querySelector('${parent}').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',...p})
   await until(`!!document.querySelector('[role="menu"] [data-dsh-desktop="nested-menu"]')`)
@@ -105,7 +116,7 @@ try {
   await sleep(180)
   assert.equal(await c.evaluate(`!!document.querySelector('[role="menu"] [role="menu"]')`),true,'submenu stays open under pointer')
   await shot('session-menu')
-  pass('submenu triangle is visible and real pointer movement through the gap keeps the submenu open')
+  pass('submenu parents show one blue arrow and stay open through pointer movement across the gap')
   await escape()
   await bar('会话')
   await c.evaluate(`[...document.querySelectorAll('${liveMenu} [role="menuitem"]')].find(n=>n.textContent==='复制...').click()`)

@@ -489,6 +489,15 @@ fn immutable_runtime_root(runtime: &Runtime) -> Option<&Path> {
     })
 }
 
+fn update_control_dir(temp_root: &Path) -> std::io::Result<tempfile::TempDir> {
+    // Windows can expose TEMP through an 8.3 alias. libuv expands names in
+    // change notifications and can abort if the watched directory is an alias.
+    let long_path = node_script_path(&temp_root.canonicalize()?);
+    tempfile::Builder::new()
+        .prefix("dsh-update-control-")
+        .tempdir_in(long_path)
+}
+
 impl DshProcess {
     /// Spawn `dsh web` and begin streaming its output as [`ChildEvent`]s.
     ///
@@ -506,7 +515,7 @@ impl DshProcess {
         let plugin_file = changes_dir.parent().unwrap_or(changes_dir).join("desktop-plugins.json");
         // HMR observes patch-file parents. A private directory avoids scanning
         // the shared Windows Temp directory whenever unrelated apps write there.
-        let update_control = tempfile::Builder::new().prefix("dsh-update-control-").tempdir()?;
+        let update_control = update_control_dir(&std::env::temp_dir())?;
         let plugin_boot = crate::builtin_plugins::boot_patch_in(&plugin_file, update_control.path())?;
         let preload = profile_preload(patch_file)?;
         let mut args = web_args(patch_file, config);
@@ -926,6 +935,16 @@ mod tests {
         assert_eq!(node_script_path(Path::new(r"\\?\D:\app\plugin-control\prepare-boot.mjs")), PathBuf::from(r"D:\app\plugin-control\prepare-boot.mjs"));
         assert_eq!(node_script_path(Path::new(r"\\?\UNC\server\share\插件\prepare-boot.mjs")), PathBuf::from(r"\\server\share\插件\prepare-boot.mjs"));
         assert_eq!(node_script_path(Path::new(r"D:\app\prepare-boot.mjs")), PathBuf::from(r"D:\app\prepare-boot.mjs"));
+    }
+
+    #[test]
+    fn update_control_dir_uses_the_canonical_temp_path() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let control = update_control_dir(&nested.join("..")).unwrap();
+        let expected = node_script_path(&root.path().canonicalize().unwrap());
+        assert_eq!(control.path().parent(), Some(expected.as_path()));
     }
 
     #[test]

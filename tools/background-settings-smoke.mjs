@@ -147,7 +147,8 @@ try {
   assert.equal(expected.backgroundNavigation, true)
   assert.equal(expected.backgroundTitlebar, false, 'shared setting takes priority over retained legacy fields')
   assert.equal(expected.backgroundLeft, false)
-  assert.equal(await page.locator('[data-conversation-region=chat]').evaluate(e=>getComputedStyle(e.parentElement).backgroundColor),'rgba(0, 0, 0, 0)')
+  const conversation = page.locator('[data-slot="main.conversation"] > [data-phase]')
+  assert.equal(await conversation.evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)')
   assert.equal(await page.locator('[data-slot=sidebar] > [class*=_root]').evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)')
   for(const selector of ['.dshTb','[class*=_sidebarCol]','[class*=_centerCol]']) assert.match(await page.locator(selector).evaluate(e=>getComputedStyle(e).backgroundImage),/blob:/)
   for(const selector of ['.dshTb','[class*=_sidebarCol]','[class*=_centerCol]']) {
@@ -168,8 +169,8 @@ try {
   await page.screenshot({path:join(root,'background.png'),fullPage:true})
   // Verify actual pixels with a large image, rather than only CSS declarations.
   const set = (field,value) => page.evaluate(([field,value])=>window.__SETTINGS_SMOKE__.configForms.get('desktop-appearance').set(field,value),[field,value])
-  async function pixel() {
-    const buffer=await page.screenshot({clip:{x:100,y:200,width:1,height:1}})
+  async function pixel({ x = 100, y = 200 } = {}) {
+    const buffer=await page.screenshot({clip:{x,y,width:1,height:1}})
     return page.evaluate(async data=>{const img=new Image();img.src=data;await img.decode();const c=document.createElement('canvas');c.width=c.height=1;const x=c.getContext('2d');x.drawImage(img,0,0);return [...x.getImageData(0,0,1,1).data].slice(0,3)},'data:image/png;base64,'+buffer.toString('base64'))
   }
   await set('backgroundRightSurfaceTransparency',100);await set('backgroundTransparency',0)
@@ -222,13 +223,44 @@ try {
   stop();const secondUrl=await start(); await ready(page,secondUrl)
   assert.deepEqual((await values(page))['desktop-appearance'],expected)
   console.log('PASS: background settings and embedded image survive host restart on a new origin')
+
+  await set('backgroundTransparency', 0)
+  await set('backgroundBlur', 0)
+  await set('backgroundChatSurfaceTransparency', 100)
+  await set('backgroundRightSurfaceTransparency', 0)
+  await set('backgroundRight', false)
+  await page.waitForFunction(() => document.documentElement.hasAttribute('data-dsh-background-chat'))
+  const center = await page.locator('[class*=_centerCol]').boundingBox()
+  const point = { x: Math.ceil(center.x + 8), y: Math.ceil(center.y + 220) }
+  const chatPixel = await pixel(point)
+  assert.notDeepEqual(chatPixel, [255, 255, 255])
+  for (const [label, selector] of [['插件', '[data-plugin-panel]'], ['自动化任务', '[data-testid="task-manager-page"]']]) {
+    await page.getByRole('button', { name: label, exact: true }).click()
+    const panel = page.locator(selector)
+    await panel.waitFor()
+    assert.deepEqual(await pixel(point), chatPixel, `${label} uses the conversation wallpaper with sidebar wallpaper disabled`)
+    await set('backgroundChatSurfaceTransparency', 0)
+    assert.deepEqual(await pixel(point), [255, 255, 255], `${label} uses conversation surface transparency`)
+    await set('backgroundChatSurfaceTransparency', 100)
+    await set('backgroundBlur', 65)
+    assert.equal(await panel.evaluate(node => getComputedStyle(node, '::before').backdropFilter), 'blur(26px)')
+    await set('backgroundBlur', 0)
+
+    await set('backgroundChat', false)
+    await set('backgroundRightSurfaceTransparency', 100)
+    await set('backgroundRight', true)
+    assert.deepEqual(await pixel(point), [255, 255, 255], `${label} hides the wallpaper with conversation wallpaper disabled`)
+    await set('backgroundRight', false)
+    await set('backgroundChat', true)
+  }
+  console.log('PASS: Plugins and Automations use conversation wallpaper, surface transparency and blur')
   await page.evaluate(()=>window.__SETTINGS_SMOKE__.configForms.get('desktop-appearance').set('backgroundImage',''))
   await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-dsh-background-chat'))
   assert.equal(await page.locator('[class*=_sidebarCol]').evaluate(e=>getComputedStyle(e).backgroundImage),'none')
   assert.equal(await page.evaluate(()=>document.documentElement.hasAttribute('data-dsh-background-blur')),false)
   assert.deepEqual(pageErrors,[])
   console.log('PASS: removal restores normal surfaces; no browser errors')
-  report.checks={upload:true,regions:true,transparency:true,blur:true,restart:true,remove:true,noPageErrors:true}
+  report.checks={upload:true,regions:true,transparency:true,blur:true,restart:true,mainPages:true,remove:true,noPageErrors:true}
 } catch (error) {
   report.error = error.stack
   throw error

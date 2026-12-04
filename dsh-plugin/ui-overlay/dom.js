@@ -77,6 +77,7 @@
    * the same list.
    */
   var OPEN_LABEL = t('打开…')
+  var disabledOpenWithItems = new WeakSet()
 
   /**
    * The deep-link row's label and the link it copies.
@@ -278,7 +279,7 @@
     var tagged = overlayQueryAll('[data-dsh-desktop], [data-dsh-relocated], [data-dsh-danger]')
     for (var i = 0; i < tagged.length; i++) {
       var node = tagged[i]
-      if (node.getAttribute('data-dsh-desktop') === 'copy-id-source') node.disabled = false
+      if (node.getAttribute('data-dsh-desktop') === 'copy-id-source' || disabledOpenWithItems.delete(node)) node.disabled = false
       if (node.getAttribute('data-dsh-desktop') === 'nested-menu') {
         node.style.removeProperty('--dsh-menu-left')
         node.style.removeProperty('--dsh-menu-top')
@@ -4231,6 +4232,25 @@
     return list
   }
 
+  // The upstream menu renders the action ID as a React key, independent of locale.
+  function hideSidebarOpenWith(menu) {
+    var items = menu.querySelectorAll('button[role="menuitem"][aria-haspopup="menu"]')
+    for (var item of items) {
+      if (item.closest('[role="menu"]') !== menu) continue
+      var handle = fiberHandleOf(item)
+      for (var fiber = handle && item[handle], depth = 0; fiber && depth < FIBER_DEPTH; depth++, fiber = fiber.return) {
+        if (fiber.key !== 'open-in-app.openWith/openWith') continue
+        if (item.getAttribute('data-dsh-desktop') !== 'open-in-app-source') item.setAttribute('data-dsh-desktop', 'open-in-app-source')
+        // The upstream keyboard walk skips disabled buttons.
+        if (!item.disabled) {
+          disabledOpenWithItems.add(item)
+          item.disabled = true
+        }
+        return
+      }
+    }
+  }
+
   /**
    * Add the reveal row to an open sidebar menu, once.
    *
@@ -4269,6 +4289,7 @@
     if (isSession && hasHost) {
       injectDeepLinkItem(menu, headerSessionId || sessionIdFromRow(openRow))
     }
+    if (isSession && !headerSessionId) hideSidebarOpenWith(menu)
 
     if (menu.querySelector('[data-dsh-desktop="reveal-item"]')) return
 

@@ -1173,15 +1173,18 @@ html:not([data-dsh-ui='vanilla']) body [role='menu'] kbd {
   white-space: nowrap;
 }
 
-/* The upstream Menu announces submenus but does not draw a trailing glyph. */
-html:not([data-dsh-ui='vanilla']) body [role='menuitem'][aria-haspopup='menu']::after {
+/* Reuse the upstream chevron and supply one for older or injected rows. */
+html:not([data-dsh-ui='vanilla']) body [role='menuitem'][aria-haspopup='menu'] > svg[data-icon^='dsw-icon-chevron-right-'] {
+  color: var(--dsh-menu-accent);
+}
+
+html:not([data-dsh-ui='vanilla']) body [role='menuitem'][aria-haspopup='menu']:not(:has(> svg[data-icon^='dsw-icon-chevron-right-']))::after {
   content: '';
-  flex: 0 0 6px;
-  width: 6px;
-  height: 8px;
+  flex: 0 0 14px;
+  height: 14px;
   margin-inline-start: auto;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  background: var(--dsh-menu-accent);
+  clip-path: polygon(5px 3px, 10px 7px, 5px 11px, 4px 10px, 8px 7px, 4px 4px);
 }
 
 html:not([data-dsh-ui='vanilla']) body .dshTextMenu {
@@ -1205,8 +1208,9 @@ html:not([data-dsh-ui='vanilla']) body [role='menu'] [class*='_footer'] {
   border-top: 1px solid var(--dsh-menu-border);
 }
 
-/* The desktop menu occupies the session header's More action. */
-html:not([data-dsh-ui='vanilla']) body [data-slot='conversation.session.header.utilities']:has([data-dsh-header-menu-trigger]) + [data-context-menu-trigger] {
+/* Hide the native More button, including when its factory slot wraps it. */
+html:not([data-dsh-ui='vanilla']) body [data-slot='conversation.session.header.utilities']:has([data-dsh-header-menu-trigger]) + [data-context-menu-trigger],
+html:not([data-dsh-ui='vanilla']) body [data-slot='conversation.session.header.utilities']:has([data-dsh-header-menu-trigger]) + [data-slot-factory='contextMenu.button'] [data-context-menu-trigger] {
   display: none;
 }
 html:not([data-dsh-ui='vanilla']) body [data-dsh-header-menu-trigger] {
@@ -1243,6 +1247,16 @@ html:not([data-dsh-ui='vanilla']) body :is([data-dsh-desktop='reveal-submenu'], 
 
 /* The copy submenu invokes this native action; omit its first-level duplicate. */
 html:not([data-dsh-ui='vanilla']) body [role='menu'] [role='menuitem'][data-dsh-desktop='copy-id-source'] {
+  display: none;
+}
+
+/* Keep one divider when both native rows ahead of the desktop Copy submenu are hidden. */
+html:not([data-dsh-ui='vanilla']) body [role='menu'] [role='menuitem'][data-dsh-desktop='open-in-app-source'],
+html:not([data-dsh-ui='vanilla']) body [role='menu'] [role='separator']
+  + [class*='_itemWrap']:has([data-dsh-desktop='copy-id-source'])
+  + [class*='_itemWrap']:has([data-dsh-desktop='open-in-app-source'])
+  + [data-slot='contextMenu.content']:not(:has([role='menuitem']))
+  + [data-dsh-desktop='link-divider'] {
   display: none;
 }
 
@@ -3295,24 +3309,16 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [data-slot='sid
   -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--dsh-workspace-top-alpha)), #000 24px, #000 calc(100% - 24px), transparent);
   mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--dsh-workspace-top-alpha)), #000 24px, #000 calc(100% - 24px), transparent);
 }
-/* Plugin pages are transparent upstream. Keep Chat's picture from leaking
-   through when the shared sidebar/page background preference is disabled. */
+/* Give the pages a theme fill when the conversation wallpaper is disabled. */
 html:not([data-dsh-ui='vanilla']) body [data-plugin-panel],
 html:not([data-dsh-ui='vanilla']) body [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']) {
   background: var(--dsw-alias-bg-base);
 }
 /* In the Plugins tab this wrapper is display:contents. Its legacy overhang
    still paints an orphaned solid strip above the market navigation. */
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) [class$='_stickyHead']::before {
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) [class$='_stickyHead']::before {
   content: none;
 }
-/* The saved Right preference controls both sidebar locations, Automations and
-   Plugins. Sticky chrome repaints the same fixed image to cover scrolling text. */
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-testid='task-manager-page'],
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-plugin-panel],
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-plugin-panel] [data-plugin-bar][data-natural]::before,
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) :is([class$='_head'], [class$='_cats']),
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-sidebar-right-panel] :is([data-dockkit-host], [data-dockkit-empty]),
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body .dshTerminalDock[data-dsh-terminal-dock],
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body :is([data-sidebar-right-panel], [data-dsh-terminal-dock]) [data-sidebar-terminal] :has(> .xterm) {
@@ -3325,7 +3331,11 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body :is([data-side
   background-repeat: no-repeat;
   background-attachment: fixed;
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [class*='_centerCol'] {
+/* Sticky plugin chrome repaints the centre column's wallpaper above scrolling text. */
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body :is([class*='_centerCol'], [data-testid='task-manager-page'], [data-plugin-panel]),
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [data-plugin-panel] [data-plugin-bar][data-natural]::before,
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) :is([class$='_head'], [class$='_cats']) {
   --dsh-background-surface: color-mix(in srgb, var(--dsw-alias-bg-base) calc(var(--dsh-background-chat-opacity) * 100%), transparent);
   --dsh-background-image-fade: color-mix(in srgb, var(--dsh-background-canvas) calc((1 - var(--dsh-background-image-opacity)) * 100%), transparent);
   background-color: var(--dsh-background-canvas);
@@ -3343,11 +3353,9 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-blur] body :is(
   [data-dsh-background-titlebar] .dshTb,
   html:not([data-dsh-browser])[data-dsh-background-left] :has(> [data-shell-overlay]),
   [data-dsh-background-left] [class*='_sidebarCol'],
-  [data-dsh-background-chat] [class*='_centerCol'],
-  [data-dsh-background-right] [data-testid='task-manager-page'],
-  [data-dsh-background-right] [data-plugin-panel],
-  [data-dsh-background-right] [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
-  [data-dsh-background-right] [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) :is([class$='_head'], [class$='_cats']),
+  [data-dsh-background-chat] :is([class*='_centerCol'], [data-testid='task-manager-page'], [data-plugin-panel]),
+  [data-dsh-background-chat] [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
+  [data-dsh-background-chat] [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) :is([class$='_head'], [class$='_cats']),
   [data-dsh-background-right] [data-sidebar-right-panel] :is([data-dockkit-host], [data-dockkit-empty]),
   [data-dsh-background-right] .dshTerminalDock[data-dsh-terminal-dock],
   [data-dsh-background-right] :is([data-sidebar-right-panel], [data-dsh-terminal-dock]) [data-sidebar-terminal] :has(> .xterm)
@@ -3357,10 +3365,8 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-blur] body :is(
 /* Keep the existing fixed/absolute positioning of the title bar and dock. */
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-blur] body :is(
   [data-dsh-background-left] [class*='_sidebarCol'],
-  [data-dsh-background-chat] [class*='_centerCol'],
-  [data-dsh-background-right] [data-testid='task-manager-page'],
-  [data-dsh-background-right] [data-plugin-panel],
-  [data-dsh-background-right] [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
+  [data-dsh-background-chat] :is([class*='_centerCol'], [data-testid='task-manager-page'], [data-plugin-panel]),
+  [data-dsh-background-chat] [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
   [data-dsh-background-right] [data-sidebar-right-panel] :is([data-dockkit-host], [data-dockkit-empty]),
   [data-dsh-background-right] :is([data-sidebar-right-panel], [data-dsh-terminal-dock]) [data-sidebar-terminal] :has(> .xterm)
 ) {
@@ -3370,11 +3376,9 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-blur] body :is(
   [data-dsh-background-titlebar] .dshTb,
   html:not([data-dsh-browser])[data-dsh-background-left] :has(> [data-shell-overlay]),
   [data-dsh-background-left] [class*='_sidebarCol'],
-  [data-dsh-background-chat] [class*='_centerCol'],
-  [data-dsh-background-right] [data-testid='task-manager-page'],
-  [data-dsh-background-right] [data-plugin-panel],
-  [data-dsh-background-right] [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
-  [data-dsh-background-right] [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) :is([class$='_head'], [class$='_cats']),
+  [data-dsh-background-chat] :is([class*='_centerCol'], [data-testid='task-manager-page'], [data-plugin-panel]),
+  [data-dsh-background-chat] [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page']),
+  [data-dsh-background-chat] [data-plugin-panel] [data-dsh-market-plugins-tab='true']:not([data-dsh-market-fullscreen='true']) :is([class$='_head'], [class$='_cats']),
   [data-dsh-background-right] [data-sidebar-right-panel] :is([data-dockkit-host], [data-dockkit-empty]),
   [data-dsh-background-right] .dshTerminalDock[data-dsh-terminal-dock],
   [data-dsh-background-right] :is([data-sidebar-right-panel], [data-dsh-terminal-dock]) [data-sidebar-terminal] :has(> .xterm)
@@ -3390,17 +3394,17 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-blur] body :is(
 }
 /* Match the drawer layout's leading-control clearance. Limit this blur layer
    to the exposed padding; the page below paints and blurs its own background. */
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right][data-dsh-background-blur] body [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page'])::before {
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat][data-dsh-background-blur] body [data-sidebar-drawer] [data-global-panel]:has([data-plugin-panel], [data-testid='task-manager-page'])::before {
   bottom: auto;
   height: max(0px, calc(48px - var(--dsh-frame-top-clearance, 0px)));
 }
 /* Upstream uses the plugin bar's ::before for its collapsing paint height and
    ::after for the compact border. Blur that paint below the header controls,
    retaining the measured height, border and sticky position. */
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right][data-dsh-background-blur] body [data-plugin-panel] [data-plugin-bar][data-natural] > header {
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat][data-dsh-background-blur] body [data-plugin-panel] [data-plugin-bar][data-natural] > header {
   z-index: 1;
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right][data-dsh-background-blur] body [data-plugin-panel] [data-plugin-bar][data-natural]::after {
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat][data-dsh-background-blur] body [data-plugin-panel] [data-plugin-bar][data-natural]::after {
   content: '';
   position: absolute;
   inset: 0 0 auto;
@@ -3410,8 +3414,9 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-right][data-dsh-background
   -webkit-backdrop-filter: blur(var(--dsh-background-blur, 0px));
   backdrop-filter: blur(var(--dsh-background-blur, 0px));
 }
+/* Conversation content may be a direct child or wrapped in its factory slot. */
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [class*='_sidebarCol'] [data-slot='sidebar'] > [class*='_root'],
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [class*='_centerCol'] [class*='_root']:has(> [data-conversation-region]),
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [class*='_centerCol'] [class*='_root']:has(> [data-conversation-region], > [data-slot-factory='conversation.content']),
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [data-dsh-archive-panel],
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [class*='_centerCol'] [class*='_composerSeat'],
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-sidebar-right-panel] :is([data-dockkit-pane], [data-dockkit-strip-chrome], [data-dockkit-tab-strip], [class*='_tabBody'], .dshTerminal, .dshTerminal__content),
@@ -3420,8 +3425,13 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-dsh-term
 }
 /* Task details are shared by Automations and the right sidebar. Their base
  * fills must reveal the containing region, including the editor and save bar. */
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body :is([data-testid='task-manager-page'], [data-sidebar-right-panel]) aside:has([data-detail-tab='rule']),
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body :is([data-testid='task-manager-page'], [data-sidebar-right-panel]) aside:has([data-detail-tab='rule']) :is(textarea[class*='_instruction'], [class*='_saveFooter'], [class*='_saveFailure'], [class*='_detailNotice']) {
+html:not([data-dsh-ui='vanilla']) body :is(
+  [data-dsh-background-chat] [data-testid='task-manager-page'],
+  [data-dsh-background-right] [data-sidebar-right-panel]
+) :is(
+  aside:has([data-detail-tab='rule']),
+  aside:has([data-detail-tab='rule']) :is(textarea[class*='_instruction'], [class*='_saveFooter'], [class*='_saveFailure'], [class*='_detailNotice'])
+) {
   background: transparent;
 }
 /* xterm writes its scrolling surfaces inline. Reveal the region's layers while

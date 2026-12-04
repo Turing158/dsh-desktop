@@ -1226,7 +1226,7 @@ var React = require('react')
               navigation ? t('标题栏与左边导航栏底色透明度') : t('{region}底色透明度', { region: t(region[1]) }),
               navigation ? 'backgroundNavigationSurfaceTransparency' : field + 'SurfaceTransparency',
               !state.backgroundImage || !state[field]),
-            region[0] === 'Right' ? h('p', null, t('同时应用于自动化任务和插件页面（含插件市场）。')) : null)
+            region[0] === 'Chat' ? h('p', null, t('同时应用于代码评审、自动化任务和插件页面（含插件市场）。')) : null)
         }))
     }
 

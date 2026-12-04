@@ -215,7 +215,7 @@
   "显示": "",
   "底色透明度": "Surface transparency",
   "标题栏与左边导航栏底色透明度": "Title bar and left navigation surface transparency",
-  "同时应用于自动化任务和插件页面（含插件市场）。": "Also applies to Automations and Plugins, including the plugin marketplace.",
+  "同时应用于代码评审、自动化任务和插件页面（含插件市场）。": "Also applies to Code Review, Automations, and Plugins, including the plugin marketplace.",
   "主题": "Theme",
   "选择界面配色；跟随系统会随 Windows 外观自动切换": "Choose interface colors. System follows the Windows theme.",
   "主题选择仅保存在当前浏览器；跟随系统会随当前设备的外观自动切换": "Your theme choice is saved in this browser. System follows this device’s appearance.",

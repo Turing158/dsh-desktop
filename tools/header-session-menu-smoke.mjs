@@ -343,6 +343,10 @@ try {
   const sidebarMenu=page.locator('[role="menu"]:not([data-dsh-ghost])').filter({has:modernMenu
    ? page.getByRole('menuitem',{name:/^置顶会话/}) : page.locator('[data-dsh-desktop="reveal-item"]')}).first()
   await sidebarMenu.waitFor()
+  if(modernMenu){
+   await sidebarMenu.getByRole('menuitem',{name:'打开…',exact:true}).waitFor()
+   assert.equal(await sidebarMenu.getByRole('menuitem',{name:'在应用中打开',exact:true}).count(),0)
+  }
   const sidebarLabels=(await sidebarMenu.locator('[role="menuitem"]:visible').allTextContents()).map(x=>x.replace(/Ctrl[^\n]*/, '').trim())
   const shared=new Set(['置顶会话','重命名','分叉会话','归档会话'])
   if(modernMenu) assert.deepEqual(sidebarLabels.filter(label=>shared.has(label)),headerLabels.filter(label=>shared.has(label)))
