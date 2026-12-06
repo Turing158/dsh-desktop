@@ -1286,6 +1286,51 @@
     observer.observe(document.body, { childList: true, subtree: true })
   }
 
+  /** Repeated keys are a sequence (e.g. press Esc twice), not duplicate bindings.
+   * Keep React's key nodes and the shortcut handlers intact; CSS displays the
+   * repetition count in tooltips, menus and the shortcut reference alike. */
+  function watchRepeatedShortcuts() {
+    if (typeof MutationObserver !== 'function') return
+    var selector = 'span[class*="_keys_"]'
+    var attribute = 'data-dsh-key-repeat'
+    function sync(node) {
+      var content = node.closest(CONTENT_ROOTS)
+      var surface = node.closest(CONTENT_SURFACES)
+      var keys = Array.from(node.children)
+      var key = keys[0]?.textContent.trim()
+      var repeated = !isVanilla() && (!content || (surface && content.contains(surface))) &&
+        key && key !== '+' && keys.length > 1 &&
+        keys.every(function (child) { return child.tagName === 'KBD' && child.textContent.trim() === key })
+      if (repeated) {
+        var count = String(keys.length)
+        if (node.getAttribute(attribute) !== count) node.setAttribute(attribute, count)
+      } else if (node.hasAttribute(attribute)) node.removeAttribute(attribute)
+    }
+    function syncExisting() { overlayQueryAll(selector).forEach(sync) }
+    var observer = new MutationObserver(function (records) {
+      var changed = new Set()
+      records.forEach(function (record) {
+        if (record.attributeName === MODE_ATTRIBUTE) { syncExisting(); return }
+        var target = record.target.nodeType === 1 ? record.target : record.target.parentElement
+        var group = target?.closest(selector)
+        if (group) { changed.add(group); return }
+        if (record.type !== 'childList') return
+        var content = target?.closest(CONTENT_ROOTS)
+        var surface = target?.closest(CONTENT_SURFACES)
+        record.addedNodes.forEach(function (node) {
+          if (node.nodeType !== 1 || node.matches(CONTENT_ROOTS)) return
+          if (content && !(surface && content.contains(surface)) && !node.matches(CONTENT_SURFACES)) return
+          if (node.matches(selector)) changed.add(node)
+          node.querySelectorAll(selector).forEach(function (found) { changed.add(found) })
+        })
+      })
+      changed.forEach(function (node) { if (node.isConnected) sync(node) })
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: [MODE_ATTRIBUTE] })
+    syncExisting()
+  }
+
   /** Wait for the app to mount, then keep watching it. */
   function begin() {
     if (pass()) {
@@ -5139,6 +5184,7 @@
   begin()
   watchRelocatedRows()
   watchComposerTooltips()
+  watchRepeatedShortcuts()
   watchRowMenus()
   watchRemovalGhosts()
   watchWorkspaceMotion()

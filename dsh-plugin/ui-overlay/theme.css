@@ -1163,6 +1163,15 @@ html:not([data-dsh-ui='vanilla']) body [role='menu'] [class*='_shortcut'] {
   overflow-wrap: normal;
 }
 
+/* A repeated key denotes successive presses. Show Esc ×2 instead of adjacent
+   identical keycaps; combinations such as Ctrl + K retain every key. */
+html:not([data-dsh-ui='vanilla']) body [data-dsh-key-repeat] > kbd ~ kbd {
+  display: none;
+}
+html:not([data-dsh-ui='vanilla']) body [data-dsh-key-repeat]::after {
+  content: '×' attr(data-dsh-key-repeat);
+}
+
 html:not([data-dsh-ui='vanilla']) body [role='menu'] kbd {
   height: auto;
   margin: 0;

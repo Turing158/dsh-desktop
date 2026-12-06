@@ -1997,6 +1997,47 @@ var React = require('react')
       })
     }
 
+    /** Give the terminal guide the same short title as the other sidebar entries. */
+    function bindTerminalGuide(ctx) {
+      if (typeof ctx.slots.entries !== 'function' || typeof ctx.slots.subscribe !== 'function') return
+      var slot = 'sidebar.right.tab.guide.entry'
+      ctx.slots.inject(slot, function () {
+        var original, remove, syncing = false, disposed = false
+        function TerminalGuide(props) {
+          useLocale(React)
+          return h(original.component, Object.assign({}, props, { title: t('终端') }))
+        }
+        function sync() {
+          if (disposed || syncing) return
+          syncing = true
+          try {
+            var next = document.documentElement.getAttribute(MODE_ATTRIBUTE) === VANILLA ? undefined :
+              ctx.slots.entries(slot).find(function (entry) {
+                return entry.options.key === '@deepseek-ai/dsh-client-ui-sidebar-terminal' && entry.component !== TerminalGuide
+              })
+            if (next === original) return
+            if (remove) { var off = remove; remove = undefined; off() }
+            original = next
+            if (!next) return
+            remove = ctx.slots.register(Object.assign({}, next.options, {
+              name: slot, priority: (next.options.priority || 0) - 1,
+              inject: next.inject, locale: next.locale, store: next.store,
+            }), TerminalGuide)
+          } finally { syncing = false }
+        }
+        var unsubscribe = ctx.slots.subscribe(slot, sync)
+        var observer = new MutationObserver(sync)
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: [MODE_ATTRIBUTE] })
+        sync()
+        return function () {
+          disposed = true
+          observer.disconnect()
+          unsubscribe()
+          if (remove) remove()
+        }
+      })
+    }
+
     /** Keep the account launcher intact and add a separate settings action beside it. */
     function bindSettingsLauncher(ctx) {
       var IconSettings = primitives && (primitives.IconSettingsOutline16 || primitives.IconSettingsOutlineRegular || primitives.IconSettingsOutlineMedium)
@@ -2269,6 +2310,7 @@ var React = require('react')
 
     function apply(ctx) {
       const navigation = createStore({ ...sessionNavigationSettings(), ready: false })
+      bindTerminalGuide(ctx)
       bindSettingsLauncher(ctx)
       bindTranscriptViewport(ctx)
       bindConversationTabs(ctx)
