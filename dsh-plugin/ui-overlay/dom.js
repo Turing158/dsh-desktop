@@ -1470,6 +1470,26 @@
     // (Back/Reload/Save as…) is out of place, and the app provides its own.
     event.preventDefault()
 
+    var sidebarTab = event.target.closest?.('[data-sidebar-right-session] [data-dockkit-tab]')
+    if (sidebarTab && window.__DSH_SIDEBAR_TAB_MENU__) {
+      dismissTextMenu?.(false)
+      closeOpenMenu()
+      if (window.__DSH_SIDEBAR_TAB_MENU__(event, sidebarTab)) {
+        event.stopPropagation()
+        return
+      }
+    }
+
+    var previewImage = event.target.closest?.('[data-textpreview-url] [data-document-markdown] img')
+    if (previewImage && window.__DSH_MARKDOWN_IMAGE_MENU__) {
+      dismissTextMenu?.(false)
+      closeOpenMenu()
+      if (window.__DSH_MARKDOWN_IMAGE_MENU__(event, previewImage, copyMarkdownImage)) {
+        event.stopPropagation()
+        return
+      }
+    }
+
     var image = attachmentImageFor(event.target)
     if (image) {
       event.stopPropagation()
@@ -1510,7 +1530,7 @@
   function attachmentImageFor(target) {
     var image = target.closest?.('img') || target.closest?.('button[class*="_thumbnail"], button[data-variant]')?.querySelector('img')
     if (!image || image.closest('[data-dsh-ghost]')) return null
-    return image.matches('[class*="_imageItem"] > button > img, [data-composer-card] button[class*="_thumbnail"] > img, button[data-variant="single"] > img, button[data-variant="tile"] > img, button[data-variant="thumbnail"] > img, [role="dialog"][aria-modal="true"] > img') ? image : null
+    return image.matches('[class*="_imageItem"] > button > img, [data-composer-card] button[class*="_thumbnail"] > img, button[data-variant="single"] > img, button[data-variant="tile"] > img, button[data-variant="thumbnail"] > img, [role="dialog"][aria-modal="true"] > img, [role="dialog"][aria-modal="true"] > [class*="_stage"] > img') ? image : null
   }
 
   /** Keep the attachment's name and original format, including animated images. */
@@ -1573,15 +1593,19 @@
 
   async function copyAttachmentImage(blob) {
     var api = attachmentImageHost()
+    var png = Promise.resolve(blob).then(attachmentImagePng)
     if (api) {
-      var png = await attachmentImagePng(blob)
-      await api.invoke('clipboard_write_image', { data: await attachmentImageBase64(png) })
+      await api.invoke('clipboard_write_image', { data: await attachmentImageBase64(await png) })
     } else {
       // Start the clipboard operation in the click gesture; conversion can finish
       // later without losing user activation in browsers that require it.
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': attachmentImagePng(blob) })])
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
     }
     showDesktopToast(t('已复制图片'), false)
+  }
+
+  function copyMarkdownImage(source) {
+    return copyAttachmentImage(readAttachmentImage(source))
   }
 
   async function saveAttachmentImage(blob, name) {
@@ -2067,6 +2091,177 @@
     document.addEventListener('visibilitychange', function () { if (document.hidden) finishDrag() })
     var mode = new MutationObserver(function () { if (isVanilla()) finishDrag() })
     mode.observe(document.documentElement, { attributes: true, attributeFilter: [MODE_ATTRIBUTE] })
+  }
+
+  /** Enhance the shared attachment/Markdown lightbox without moving its React
+   * image or replacing its dismissal, focus trap and image context menu. */
+  function installImageLightboxZoom() {
+    if (window.__dshImageLightboxZoom || typeof ResizeObserver !== 'function') return
+    window.__dshImageLightboxZoom = true
+    var selector = '[role="dialog"][aria-modal="true"]:has(> img, > [class*="_stage"] > img)'
+    var viewers = new Map()
+
+    function attach(node) {
+      if (isVanilla() || viewers.has(node) || node.closest('[data-dsh-ghost]')) return
+      var image = node.querySelector(':scope > img, :scope > [class*="_stage"] > img')
+      if (!image) return
+      var abort = new AbortController(), signal = abort.signal
+      var zoom = 1, fit = 1, fitting = true, x = 0, y = 0, drag = null, moved = false
+      var ready = false, menu = null
+      var controls = document.createElement('div')
+      controls.className = 'dshImageZoom'
+      controls.setAttribute('role', 'toolbar')
+      controls.setAttribute('aria-label', t('图片缩放'))
+      controls.addEventListener('click', function (event) { event.stopPropagation() }, { signal: signal })
+      function button(label, content, action) {
+        var item = document.createElement('button')
+        item.type = 'button'
+        item.title = item.ariaLabel = t(label)
+        item.textContent = content
+        item.addEventListener('click', action, { signal: signal })
+        controls.appendChild(item)
+        return item
+      }
+      var out = button('缩小', '−', function () { change((Math.ceil(zoom / .25) - 1) * .25) })
+      var percent = button('选择缩放比例', '100%', function () {
+        var rect = percent.getBoundingClientRect()
+        var items = [{ label: t('适应窗口'), enabled: true, run: function () { fitting = true; x = y = 0; measure() } }]
+        ;[.25, .5, 1, 1.5, 2, 3, 4].forEach(function (value) {
+          items.push({ label: Math.round(value * 100) + '%', enabled: true, run: function () { change(value) } })
+        })
+        menu = showTextMenu({ clientX: rect.left, clientY: rect.top - 4 }, items, {
+          label: t('选择缩放比例'), scope: node, minTop: titlebarHeight() + MENU_MARGIN,
+          restore: function () { if (percent.isConnected) percent.focus({ preventScroll: true }) },
+          onDismiss: function () { menu = null; percent.setAttribute('aria-expanded', 'false') },
+        })
+        percent.setAttribute('aria-expanded', String(!!menu))
+      })
+      percent.setAttribute('aria-haspopup', 'menu')
+      percent.setAttribute('aria-expanded', 'false')
+      var into = button('放大', '+', function () { change((Math.floor(zoom / .25) + 1) * .25) })
+      var reset = button('适应窗口', t('适应窗口'), function () { fitting = true; x = y = 0; measure() })
+
+      function render() {
+        var maxX = Math.max(0, (image.naturalWidth * zoom - node.clientWidth + 80) / 2)
+        var maxY = Math.max(0, (image.naturalHeight * zoom - node.clientHeight + 80) / 2)
+        x = Math.max(-maxX, Math.min(maxX, x))
+        y = Math.max(-maxY, Math.min(maxY, y))
+        node.style.setProperty('--dsh-image-width', image.naturalWidth * zoom + 'px')
+        node.style.setProperty('--dsh-image-height', image.naturalHeight * zoom + 'px')
+        node.style.setProperty('--dsh-image-x', x + 'px')
+        node.style.setProperty('--dsh-image-y', y + 'px')
+        node.setAttribute('data-dsh-image-zoom', String(zoom))
+        node.toggleAttribute('data-dsh-image-ready', ready)
+        percent.textContent = Math.round(zoom * 100) + '%'
+        out.disabled = !ready || zoom <= Math.min(.25, fit)
+        into.disabled = !ready || zoom >= 4
+        percent.disabled = reset.disabled = !ready
+        reset.setAttribute('aria-pressed', String(fitting))
+      }
+      function measure() {
+        ready = image.complete && image.naturalWidth > 0 && image.naturalHeight > 0
+        if (ready) {
+          fit = Math.min(1, Math.max(1, node.clientWidth - 80) / image.naturalWidth,
+            Math.max(1, node.clientHeight - 80) / image.naturalHeight)
+          if (fitting) zoom = fit
+        }
+        render()
+      }
+      function change(value, clientX, clientY) {
+        if (!ready) return
+        var next = Math.max(Math.min(.25, fit), Math.min(4, value))
+        var rect = node.getBoundingClientRect()
+        var pointX = clientX == null ? 0 : (clientX - rect.left) * node.clientWidth / rect.width - node.clientWidth / 2
+        var pointY = clientY == null ? 0 : (clientY - rect.top) * node.clientHeight / rect.height - node.clientHeight / 2
+        x = pointX - (pointX - x) * next / zoom
+        y = pointY - (pointY - y) * next / zoom
+        zoom = next
+        fitting = false
+        render()
+      }
+      function finishDrag() {
+        var previous = drag
+        drag = null
+        node.removeAttribute('data-dsh-image-dragging')
+        if (previous && image.hasPointerCapture(previous.id)) image.releasePointerCapture(previous.id)
+      }
+      node.addEventListener('wheel', function (event) {
+        if (!ready || isVanilla() || event.defaultPrevented || !event.deltaY || event.target.closest('button, [role="toolbar"]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1
+        var delta = Math.max(-40, Math.min(40, event.deltaY * unit))
+        change(zoom * Math.exp(-delta * .01), event.clientX, event.clientY)
+      }, { passive: false, signal: signal })
+      image.addEventListener('pointerdown', function (event) {
+        if (!ready || event.button !== 0 || !event.isPrimary) return
+        finishDrag()
+        var rect = node.getBoundingClientRect()
+        moved = false
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: x, startY: y,
+          scaleX: node.clientWidth / rect.width, scaleY: node.clientHeight / rect.height }
+        image.setPointerCapture(event.pointerId)
+        node.setAttribute('data-dsh-image-dragging', '')
+        event.preventDefault()
+      }, { signal: signal })
+      image.addEventListener('pointermove', function (event) {
+        if (!drag || drag.id !== event.pointerId) return
+        if (!(event.buttons & 1)) { finishDrag(); return }
+        var dx = event.clientX - drag.x, dy = event.clientY - drag.y
+        moved = moved || Math.hypot(dx, dy) >= 4
+        x = drag.startX + dx * drag.scaleX
+        y = drag.startY + dy * drag.scaleY
+        render()
+        event.preventDefault()
+      }, { signal: signal })
+      ;['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) {
+        image.addEventListener(type, finishDrag, { signal: signal })
+      })
+      node.addEventListener('click', function (event) {
+        if (!moved || event.detail === 0 || event.target !== image) return
+        moved = false
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }, { capture: true, signal: signal })
+      image.addEventListener('dragstart', function (event) { event.preventDefault() }, { signal: signal })
+      image.addEventListener('load', function () { fitting = true; x = y = 0; measure() }, { signal: signal })
+      image.addEventListener('error', measure, { signal: signal })
+      window.addEventListener('blur', finishDrag, { signal: signal })
+      document.addEventListener('visibilitychange', function () { if (document.hidden) finishDrag() }, { signal: signal })
+      var size = new ResizeObserver(measure)
+      viewers.set(node, function () {
+        if (menu) menu.dismiss(false)
+        finishDrag()
+        abort.abort()
+        size.disconnect()
+        controls.remove()
+        node.removeAttribute('data-dsh-image-zoom')
+        node.removeAttribute('data-dsh-image-ready')
+        ;['width', 'height', 'x', 'y'].forEach(function (key) { node.style.removeProperty('--dsh-image-' + key) })
+        viewers.delete(node)
+      })
+      node.appendChild(controls)
+      size.observe(node)
+      measure()
+    }
+    function discover(root) {
+      if (!root || root.nodeType !== 1 || isVanilla() || root.closest('[data-dsh-ghost]')) return
+      if (root.matches(selector)) attach(root)
+      var dialog = root.closest(selector)
+      if (dialog) attach(dialog)
+      root.querySelectorAll(selector).forEach(attach)
+    }
+    var observer = new MutationObserver(function (records) {
+      viewers.forEach(function (dispose, node) { if (!node.isConnected) dispose() })
+      records.forEach(function (record) { record.addedNodes.forEach(discover) })
+    })
+    observer.observe(document.documentElement, { childList: true, subtree: true })
+    var mode = new MutationObserver(function () {
+      if (isVanilla()) viewers.forEach(function (dispose) { dispose() })
+      else discover(document.body)
+    })
+    mode.observe(document.documentElement, { attributes: true, attributeFilter: [MODE_ATTRIBUTE] })
+    discover(document.body)
   }
 
   /** Let a truncated goal wrap below its header without replacing React's text
@@ -2689,9 +2884,18 @@
       if (node.querySelector('[role="menu"], [role="tooltip"]')) return
       var old = running.get(node)
       var start = old ? getComputedStyle(node) : null
-      var from = { opacity: start ? start.opacity : .65, translate: start ? start.translate : axis === 'x' ? '6px 0' : '0 6px' }
+      var from = { opacity: start ? start.opacity : .65 }
+      var to = { opacity: 1 }
+      // A translate changes the positioning area of fixed wallpaper in the
+      // plugin page and its sticky bars. Fade these views in viewport coordinates.
+      var pluginWallpaper = document.documentElement.hasAttribute('data-dsh-background-chat') &&
+        (node.closest('[data-plugin-panel]') || node.querySelector('[data-plugin-panel]'))
+      if (!pluginWallpaper) {
+        from.translate = start ? start.translate : axis === 'x' ? '6px 0' : '0 6px'
+        to.translate = '0 0'
+      }
       if (old) old.cancel()
-      var animation = node.animate([from, { opacity: 1, translate: '0 0' }], {
+      var animation = node.animate([from, to], {
         duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)',
       })
       running.set(node, animation)
@@ -4323,22 +4527,27 @@
     // whose trigger lives in a row that is marked open.
     var openRow = document.querySelector('[class*="menuOpen"][role="treeitem"]')
     var headerSessionId = menu.getAttribute('data-dsh-header-session-id')
-    if (!openRow && !headerSessionId) return
+    var titlebarTrigger = menu.hasAttribute('data-context-menu') &&
+      document.querySelector('[data-context-menu-trigger][data-dsh-titlebar-session-id][aria-expanded="true"]')
+    var menuOwner = titlebarTrigger || menu
+    var detachedMenuPrefix = headerSessionId ? 'data-dsh-header-session-' : 'data-dsh-titlebar-session-'
+    var detachedSessionId = menuOwner.getAttribute(detachedMenuPrefix + 'id')
+    if (!openRow && !detachedSessionId) return
 
-    var isSession = !!headerSessionId || /sessionRow/.test(String(openRow.className))
+    var isSession = !!detachedSessionId || /sessionRow/.test(String(openRow.className))
 
     // The deep-link row goes in FIRST and synchronously: a session's id is on
     // the row's own fiber, needing no async catalog, and injecting here means
     // the row exists even when the reveal item's own directory walk below comes
     // up empty (the ungrouped bucket has no directory by definition).
     if (isSession && hasHost) {
-      injectDeepLinkItem(menu, headerSessionId || sessionIdFromRow(openRow))
+      injectDeepLinkItem(menu, detachedSessionId || sessionIdFromRow(openRow))
     }
     if (isSession && !headerSessionId) hideSidebarOpenWith(menu)
 
     if (menu.querySelector('[data-dsh-desktop="reveal-item"]')) return
 
-    var path = headerSessionId ? menu.getAttribute('data-dsh-header-session-path') || undefined : openRowDirectory()
+    var path = detachedSessionId ? menuOwner.getAttribute(detachedMenuPrefix + 'path') || undefined : openRowDirectory()
     if (path === undefined) return
 
     if (isSession) {
@@ -4354,7 +4563,7 @@
         // The row that opened this menu must STILL be the open one: a fast user can
         // open another menu between the request and its answer.
         var currentOpen = document.querySelector('[class*="menuOpen"][role="treeitem"]')
-        if (headerSessionId ? menu.getAttribute('data-dsh-header-session-id') !== headerSessionId : currentOpen !== openRow) return
+        if (detachedSessionId ? menuOwner.getAttribute(detachedMenuPrefix + 'id') !== detachedSessionId : currentOpen !== openRow) return
         reportDiag({
           source: 'overlay',
           kind: 'inject',
@@ -5194,6 +5403,7 @@
   watchModelDisclosures()
   installFileReferenceSelection()
   installImagePreviewGestures()
+  installImageLightboxZoom()
   watchGoalDisclosure()
   watchPreviewPaths()
   watchWorkspaceScrollFade()

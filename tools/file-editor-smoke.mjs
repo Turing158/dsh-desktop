@@ -47,16 +47,17 @@ try {
   await page.addInitScript(() => { window.__EDITOR_PROVIDERS__ = new Map(); window.__DSH_UI_STATE__ = { registerProvider(id, provider) { window.__EDITOR_PROVIDERS__.set(id, provider); return () => window.__EDITOR_PROVIDERS__.delete(id) } } })
   await page.goto(url)
   await page.waitForFunction(() => Boolean(window.__EDITOR_SMOKE__), undefined, { timeout: 40000 })
-  const sessionId = await page.evaluate(async workspace => {
+  const { sessionId, workspaceId } = await page.evaluate(async workspace => {
     const ctx = window.__EDITOR_SMOKE__, work = await ctx.workspaces.create({ path: workspace })
-    const id = await ctx.sessions.create({ workspaceId: work.workspaceId }); await ctx.uiWorkspace.openSession(id); return id
+    const id = await ctx.sessions.create({ workspaceId: work.workspaceId }); await ctx.uiWorkspace.openSession(id)
+    return { sessionId: id, workspaceId: work.workspaceId }
   }, workspace)
   const chooseViewer = async label => {
     await page.locator('[data-document-viewer-menu]:visible').click()
     await page.getByRole('menuitem', { name: label, exact: true }).click()
   }
-  const open = async (name, mode) => {
-    await page.evaluate(({ sessionId, name }) => window.__EDITOR_SMOKE__.sidebarRight.openResource('dsh-resource://file/session/' + sessionId + '/' + encodeURIComponent(name)), { sessionId, name })
+  const open = async (name, mode, owner = sessionId) => {
+    await page.evaluate(({ owner, name }) => window.__EDITOR_SMOKE__.sidebarRight.openResource('dsh-resource://file/session/' + owner + '/' + encodeURIComponent(name)), { owner, name })
     if (mode) await chooseViewer(mode)
     await page.locator('.dshFileEditor:visible .cm-content').waitFor()
   }
@@ -345,6 +346,70 @@ try {
   const unauthorized = await fetch(new URL('/api/desktopFileEditor/read', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ args: { sessionId, path: 'notes.txt' } }) })
   assert.ok([401, 403].includes(unauthorized.status))
   report.checks.push('binary, outside-workspace, invalid-session and unauthenticated requests rejected')
+
+  await page.setViewportSize({ width: 1600, height: 950 })
+  const tabsIn = owner => page.evaluate(id => window.__EDITOR_SMOKE__.sidebarRight.tabsIn(id).map(tab => tab.id), owner)
+  const retainedTabs = await tabsIn(sessionId)
+  const menuSession = await page.evaluate(async workspaceId => {
+    const ctx = window.__EDITOR_SMOKE__, id = await ctx.sessions.create({ workspaceId })
+    await ctx.uiWorkspace.openSession(id)
+    return id
+  }, workspaceId)
+  await page.waitForFunction(id => window.__EDITOR_SMOKE__.sidebarRight.mounted.getSnapshot() === id, menuSession)
+  const activeTab = () => page.evaluate(() => window.__EDITOR_SMOKE__.sidebarRight.active()?.id)
+  const rightTab = id => page.locator('[data-sidebar-right-session]:not([hidden]) [data-dockkit-tab="' + id + '"]:visible')
+  const menu = page.locator('.dshSidebarTabMenu:not([data-dsh-ghost])')
+  const item = name => menu.getByRole('menuitem', { name, exact: true })
+  const closeFromMenu = async (id, action) => {
+    await rightTab(id).click({ button: 'right' })
+    await item(action).click()
+  }
+  await open('notes.txt', undefined, menuSession)
+  const firstTab = await activeTab()
+  await open('中文 # 文件.ts', undefined, menuSession)
+  const secondTab = await activeTab()
+  await open('LICENSE', undefined, menuSession)
+  const thirdTab = await activeTab()
+  await closeFromMenu(secondTab, '关闭该标签')
+  await rightTab(secondTab).waitFor({ state: 'detached' })
+  assert.equal(await activeTab(), thirdTab)
+
+  await rightTab(firstTab).press('Shift+F10')
+  await item('关闭该标签').and(page.locator(':focus')).waitFor()
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['关闭该标签', '关闭其他标签', '关闭所有标签'])
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await item('关闭其他标签').evaluate(button => document.activeElement === button), true)
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  assert.equal(await rightTab(firstTab).evaluate(tab => document.activeElement === tab), true)
+  await closeFromMenu(firstTab, '关闭其他标签')
+  await rightTab(thirdTab).waitFor({ state: 'detached' })
+  assert.deepEqual(await tabsIn(menuSession), [firstTab])
+  assert.equal(await activeTab(), firstTab)
+  await rightTab(firstTab).click({ button: 'right' })
+  assert.equal(await item('关闭其他标签').isDisabled(), true)
+  await page.keyboard.press('Escape')
+  report.checks.push('sidebar tab menu matches the conversation actions, supports the keyboard and closes inactive tabs correctly')
+
+  await replace('first dirty tab')
+  await open('中文 # 文件.ts', undefined, menuSession)
+  const dirtyTab = await activeTab()
+  await replace('second dirty tab')
+  await closeFromMenu(firstTab, '关闭所有标签')
+  const pendingFile = dialog().locator('.dshFileEditor__closeName')
+  assert.equal(await pendingFile.textContent(), 'notes.txt')
+  await dialog().getByRole('button', { name: '不保存', exact: true }).click()
+  assert.equal(await pendingFile.textContent(), '中文 # 文件.ts')
+  const cancelClose = dialog().getByRole('button', { name: '取消', exact: true })
+  await cancelClose.and(page.locator(':focus')).waitFor()
+  await cancelClose.click()
+  assert.deepEqual(await tabsIn(menuSession), [dirtyTab])
+  await closeFromMenu(dirtyTab, '关闭所有标签')
+  await dialog().getByRole('button', { name: '保存并关闭', exact: true }).click()
+  await rightTab(dirtyTab).waitFor({ state: 'detached' })
+  assert.deepEqual(await tabsIn(menuSession), [])
+  assert.deepEqual(await tabsIn(sessionId), retainedTabs)
+  report.checks.push('close all prompts for each unsaved file, stops on cancel and preserves tabs from the other session')
   assert.deepEqual(errors, [])
   report.ok = true
 } catch (error) {

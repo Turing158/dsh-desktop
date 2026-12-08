@@ -1,4 +1,7 @@
 import { t } from '../i18n/api.mjs'
+
+const batchClose = Symbol.for('dsh-desktop.close-sidebar-tabs')
+
 /** Bridge DSH's synchronous removal boundary to its asynchronous application modal.
  * Keep the original commit: replacements must open their requested resource,
  * and a delayed answer must never act on a different tab or session.
@@ -9,9 +12,24 @@ export function createCloseGuard(side, docs) {
   if (typeof original !== 'function') throw Error(t('当前 DSH 版本不支持文件关闭确认'))
   const descriptor = Object.getOwnPropertyDescriptor(side, 'removeAfterCleanup')
   const listeners = new Set()
-  let state = { request: null, busy: false, error: '' }, release = () => {}
+  let state = { request: null, busy: false, error: '' }, release = () => {}, resumeClose = null
   const publish = patch => { state = { ...state, ...patch }; for (const fn of listeners) fn() }
-  const clear = () => { release(); release = () => {}; publish({ request: null, busy: false, error: '' }) }
+  const clear = () => { resumeClose = null; release(); release = () => {}; publish({ request: null, busy: false, error: '' }) }
+  function closeTabs(sessionId, tabIds, onError) {
+    if (state.request) return
+    const remaining = tabIds.slice()
+    function next() {
+      while (remaining.length && side.mounted.getSnapshot() === sessionId) {
+        try { side.closeIn(sessionId, remaining.shift()) }
+        catch (error) { onError(error); return }
+        if (state.request) {
+          resumeClose = next
+          return
+        }
+      }
+    }
+    next()
+  }
   const prune = (tab, doc) => {
     if (!side.openTabs.getSnapshot().some(value => value.contentId === tab.contentId)
       && docs.documents.get(tab.contentId) === doc) docs.documents.delete(tab.contentId)
@@ -44,6 +62,7 @@ export function createCloseGuard(side, docs) {
   async function finish(request) {
     if (state.request !== request) return
     if (!request.valid()) { clear(); return }
+    const next = resumeClose
     try {
       if (request.kind === 'reload') {
         publish({ busy: true, error: '' })
@@ -59,9 +78,12 @@ export function createCloseGuard(side, docs) {
       if (state.request === request) clear()
     } catch (error) {
       if (state.request === request) publish({ busy: false, error: error.message || t('操作失败，请重试') })
+      return
     }
+    next?.()
   }
   side.removeAfterCleanup = intercept
+  side[batchClose] = closeTabs
   return {
     getSnapshot: () => state,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
@@ -91,6 +113,7 @@ export function createCloseGuard(side, docs) {
     },
     dispose() {
       clear(); listeners.clear()
+      if (side[batchClose] === closeTabs) delete side[batchClose]
       if (side.removeAfterCleanup !== intercept) return
       if (descriptor) Object.defineProperty(side, 'removeAfterCleanup', descriptor)
       else delete side.removeAfterCleanup

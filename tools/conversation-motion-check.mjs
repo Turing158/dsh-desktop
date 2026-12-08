@@ -75,6 +75,39 @@ test('page identity survives child replacement and still changes on navigation',
   assert.equal((await calls(page)).length, 1)
 })
 
+test('opening Plugins and switching marketplace tabs keep fixed wallpaper in viewport coordinates', async t => {
+  const page = await fixture(t)
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-dsh-background-chat', '')
+    document.querySelector('[data-slot="main"]').innerHTML = `
+      <section data-slot="main.plugins" data-plugin-panel>
+        <div role="tablist">
+          <button role="tab" aria-controls="installed" aria-selected="true">Installed</button>
+          <button role="tab" aria-controls="market" aria-selected="false">Marketplace</button>
+        </div>
+        <div role="tabpanel" id="installed">Installed plugins</div>
+        <div role="tabpanel" id="market" hidden>Marketplace</div>
+      </section>`
+  })
+  const fade = [{ opacity: .65 }, { opacity: 1 }]
+  assert.deepEqual((await calls(page)).map(call => call.frames), [fade])
+  async function select(id, wallpaper) {
+    await page.evaluate(({ id, wallpaper }) => {
+      motionCalls = []
+      document.documentElement.toggleAttribute('data-dsh-background-chat', wallpaper)
+      document.querySelectorAll('[role="tab"]').forEach(tab => {
+        tab.setAttribute('aria-selected', String(tab.getAttribute('aria-controls') === id))
+      })
+      document.querySelectorAll('[role="tabpanel"]').forEach(panel => { panel.hidden = panel.id !== id })
+    }, { id, wallpaper })
+    return calls(page)
+  }
+  assert.deepEqual(await select('market', true), [{ session: null, id: 'market', frames: fade }])
+  assert.deepEqual((await select('installed', false)).map(call => call.frames), [[
+    { opacity: .65, translate: '6px 0' }, { opacity: 1, translate: '0 0' },
+  ]])
+})
+
 test('replacement tab buttons are not a view switch; actual selections are', async t => {
   const page = await fixture(t)
   await page.evaluate(() => {

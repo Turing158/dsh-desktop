@@ -108,6 +108,72 @@ try {
    list.set({...state,byId:{...state.byId,...Object.fromEntries(ids.map(id=>[id,{...state.byId[id],blank:false}]))}})
   },ids)
  }
+ const browserMarker=await page.evaluate(()=>{
+  const html=document.documentElement,marker=html.getAttribute('data-dsh-browser')
+  html.removeAttribute('data-dsh-browser')
+  return marker
+ })
+ await exposeSessionRows()
+ const sessionDirectory=join(root,'session-directory')
+ await mkdir(sessionDirectory)
+ const setMenuSessionDirectory=cwd=>page.evaluate(({id,cwd})=>{
+  const list=window.__MOTION_SMOKE__.sessions.list,state=list.getSnapshot(),previous=state.byId[id]
+  list.set({...state,byId:{...state.byId,[id]:{...previous,cwd}}})
+  return previous.cwd
+ },{id:ids[0],cwd})
+ const originalDirectory=await setMenuSessionDirectory(sessionDirectory)
+ await page.evaluate(()=>{
+  const c=window.__MOTION_SMOKE__,React=window.__MENU_REACT__,p=window.__MENU_PRIMITIVES__
+  window.__removeTitlebarMenuFixture=c.slots.register({
+   name:'sidebar.workspaces.session.menu.item',id:'titlebar-menu-smoke',order:250,
+  },function Extra({sessionId,useMenuOpenState}){
+   const [,close]=useMenuOpenState()
+   return React.createElement(p.MenuItemButton,{onSelect(){
+    window.__menuCalls.push({command:'titlebar-extension',id:sessionId});close(false)
+   }},'顶部菜单扩展')
+  })
+ })
+ const titlebarTrigger=page.locator('.dshTb__nav').getByRole('button',{name:'会话',exact:true})
+ const sessionActionsMenu=page.locator('[role="menu"]:not([data-dsh-ghost])')
+  .filter({has:page.locator('[data-dsh-desktop="reveal-item"]')})
+ const submenuFor=kind=>page.locator('[data-dsh-desktop="'+kind+'-submenu"]:not([data-dsh-ghost])')
+ async function sessionMenuSnapshot(){
+  await sessionActionsMenu.waitFor()
+  const rows=await sessionActionsMenu.evaluate(menu=>[...menu.querySelectorAll('[role="menuitem"], [role="separator"]')]
+   .filter(node=>node.getClientRects().length&&node.closest('[role="menu"]')===menu)
+   .map(node=>({role:node.getAttribute('role'),label:node.textContent.trim(),disabled:node.disabled,
+    shortcut:node.getAttribute('aria-keyshortcuts'),submenu:node.getAttribute('aria-haspopup')})))
+  return {rows,copy:await submenuFor('copy').locator('[role="menuitem"]').allTextContents(),
+   launch:await submenuFor('reveal').locator('[role="menuitem"]').allTextContents()}
+ }
+ async function launchFromSessionMenu(){
+  await sessionActionsMenu.getByRole('menuitem',{name:'打开…',exact:true}).hover()
+  await Promise.all([
+   page.waitForResponse(response=>response.url().endsWith('/open-in-app/open')&&response.ok()),
+   submenuFor('reveal').getByRole('menuitem',{name:'VS Code',exact:true}).click(),
+  ])
+  await sessionActionsMenu.waitFor({state:'detached'})
+  return launches.pop()
+ }
+ await sessionRow(ids[0]).click({button:'right'})
+ const sidebarActions=await sessionMenuSnapshot()
+ const sidebarLaunch=await launchFromSessionMenu()
+ assert.equal(sidebarLaunch?.app,'vscode')
+ await setSidebar(false)
+ await titlebarTrigger.click()
+ assert.deepEqual(await sessionMenuSnapshot(),sidebarActions)
+ await sessionActionsMenu.getByRole('menuitem',{name:'顶部菜单扩展',exact:true}).click()
+ assert.equal(await page.evaluate(()=>window.__menuCalls.find(call=>call.command==='titlebar-extension')?.id),ids[0])
+ await sessionActionsMenu.waitFor({state:'detached'})
+ await page.evaluate(()=>window.__removeTitlebarMenuFixture())
+
+ await titlebarTrigger.click()
+ assert.deepEqual(await launchFromSessionMenu(),sidebarLaunch)
+ await setMenuSessionDirectory(originalDirectory)
+ await setSidebar(true)
+ await page.evaluate(marker=>{if(marker!==null)document.documentElement.setAttribute('data-dsh-browser',marker)},browserMarker)
+ pass('title bar and sidebar have identical session actions, separators, shortcuts and submenus, including extensions with the sidebar collapsed')
+
  await tabs.waitFor()
  await viewToggle.waitFor()
  await page.waitForFunction(()=>{

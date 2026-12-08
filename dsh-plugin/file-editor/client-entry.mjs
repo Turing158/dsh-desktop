@@ -129,7 +129,7 @@ window.__ModuleLoader__.load({ id: ID, factory(require) {
     function CloseDialog() {
       useLocale(React)
       const state = React.useSyncExternalStore(closeGuard.subscribe, closeGuard.getSnapshot, closeGuard.getSnapshot)
-      return state.request ? h(UnsavedDialog, { state }) : null
+      return state.request ? h(UnsavedDialog, { key: state.request.tab.id, state }) : null
     }
     function UnsavedDialog({ state }) {
       useLocale(React)

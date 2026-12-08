@@ -166,7 +166,7 @@ function paletteColors(palette) {
 async function checkTintedSurfaces(page, p, mode, actual) {
   for (const [selector, token, base] of [
     ['[data-shortcut-modal=settings]', '--dsh-palette-dialog', p['layer-2']],
-    ['button[class*=_newSession]', '--dsw-alias-button-elevated-fill', p.panel],
+    ['button[class*=_newSession]', '--dsh-palette-dialog', p['layer-2']],
   ]) {
     const fill = actual.tokens[token]
     assert.equal(actual.surfaces[selector]?.background, rgb(fill), selector + ' uses the theme tint')
@@ -191,12 +191,15 @@ async function checkTintedSurfaces(page, p, mode, actual) {
       const s = getComputedStyle(el), canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
       const context = canvas.getContext('2d'); context.fillStyle = s.backgroundColor; context.fillRect(0, 0, 1, 1)
-      return { rgba: Array.from(context.getImageData(0, 0, 1, 1).data), blur: s.backdropFilter, opacity: s.opacity }
+      const button = getComputedStyle(document.querySelector('[data-slot=sidebar] button[class*=_newSession]'))
+      const buttonMatches = ['backgroundColor', 'backgroundImage', 'backdropFilter'].every(key => button[key] === s[key])
+      return { rgba: Array.from(context.getImageData(0, 0, 1, 1).data), blur: s.backdropFilter, opacity: s.opacity, buttonMatches }
     })
     assert.ok(channels.every((channel, i) => Math.abs(style.rgba[i] - channel) <= 2), mode + '/' + id + ' retains the subtle dialog tint')
     assert.equal(style.blur.includes('blur('), id === 'glass' || id === 'frosted')
     assert.equal(style.opacity, '1')
     assert.equal(style.rgba[3], id === 'opaque' ? 255 : Math.round(255 * (id === 'transparent' ? .8 : mode === 'dark' ? .58 : .72)))
+    assert.ok(style.buttonMatches, mode + '/' + id + ' uses the Dialog background on the new-session button')
   }
 }
 async function checkButtonHover(page, actual) {

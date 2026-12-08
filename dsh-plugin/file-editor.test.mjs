@@ -44,6 +44,38 @@ test('application close dialog cancels safely and only commits after a successfu
   f.guard.dispose(); assert.equal(f.side.removeAfterCleanup, f.original)
 })
 
+test('closing a group of tabs serializes dirty prompts and cancelling stops the remaining closes', async () => {
+  const f = await closeFixture()
+  const second = { ...f.tab, id: 'tab-b', contentId: 'dsh-resource://file/session/session-a/notes.txt' }
+  const clean = { ...f.tab, id: 'tab-c', contentId: 'dsh-resource://file/session/session-a/clean.txt' }
+  const draft = f.docs.get(second.contentId)
+  await draft.load()
+  draft.edit('another draft')
+  f.side.openTabs.set([f.tab, second, clean])
+  f.side.closeIn = (sessionId, tabId) => {
+    const tab = f.side.openTabs.getSnapshot().find(value => value.id === tabId)
+    f.side.removeAfterCleanup(sessionId, tab, () => {
+      f.side.openTabs.set(f.side.openTabs.getSnapshot().filter(value => value.id !== tabId))
+    })
+  }
+  const batchClose = Symbol.for('dsh-desktop.close-sidebar-tabs')
+  const close = (...ids) => f.side[batchClose]('session-a', ids, error => assert.fail(error))
+  close(f.tab.id, second.id, clean.id)
+  assert.equal(f.guard.getSnapshot().request.tab, f.tab)
+  await f.guard.save()
+  assert.equal(f.guard.getSnapshot().request.tab, second)
+  assert.deepEqual(f.side.openTabs.getSnapshot(), [second, clean])
+  f.guard.cancel()
+  assert.deepEqual(f.side.openTabs.getSnapshot(), [second, clean])
+  assert.equal(draft.getSnapshot().text, 'another draft')
+  close(second.id, clean.id)
+  await f.guard.discard()
+  assert.deepEqual(f.side.openTabs.getSnapshot(), [])
+  assert.equal(f.guard.getSnapshot().request, null)
+  f.guard.dispose()
+  assert.equal(f.side[batchClose], undefined)
+})
+
 test('close save failures keep the draft and dialog available for retry', async () => {
   let calls = 0
   const f = await closeFixture({ save: async (_id, _path, _version, text) => ++calls === 1

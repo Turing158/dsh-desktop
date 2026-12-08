@@ -1590,6 +1590,14 @@ var React = require('react')
       })
     }
 
+    function tabCloseItems({ one = true, others, all = true }) {
+      return [
+        { id: 'one', label: t('关闭该标签'), disabled: !one },
+        { id: 'others', label: t('关闭其他标签'), disabled: !others },
+        { id: 'all', label: t('关闭所有标签'), disabled: !all },
+      ]
+    }
+
     /** The shell owns the open tabs across conversation navigation. */
     function bindSessionTabs(ctx, navigation) {
       if (!Menu) return
@@ -1619,11 +1627,7 @@ var React = require('react')
             // DSH versions use either a point or a virtual rectangle for portal placement.
             anchorPoint: menu.point,
             getAnchorRect: () => ({ left: menu.point.x, right: menu.point.x, top: menu.point.y, bottom: menu.point.y }),
-            items: [
-              { id: 'one', label: t('关闭该标签') },
-              { id: 'others', label: t('关闭其他标签'), disabled: count === 1 },
-              { id: 'all', label: t('关闭所有标签') },
-            ],
+            items: tabCloseItems({ others: count > 1 }),
           })
         }
 
@@ -1997,6 +2001,130 @@ var React = require('react')
       })
     }
 
+    function bindSidebarTabMenu(ctx) {
+      if (!Menu) return
+      ctx.inject(['sidebarRight'], child => {
+        const side = child.sidebarRight
+        const sourceSlot = 'sidebar.right.tab.menu.item'
+        const itemSlot = 'desktop.sidebar.tab.menu.item'
+        const batchClose = Symbol.for('dsh-desktop.close-sidebar-tabs')
+        const desktop = () => document.documentElement.getAttribute(MODE_ATTRIBUTE) !== VANILLA
+
+        function closeableTabs(sessionId) {
+          const seat = '[data-sidebar-right-session="' + CSS.escape(sessionId) + '"]'
+          return side.tabsIn(sessionId).filter(tab => tab.kind !== 'guide' ||
+            document.querySelector(seat + ' [data-dockkit-tab-close="' + CSS.escape(tab.id) + '"]'))
+        }
+
+        function closeError(error) {
+          document.dispatchEvent(new CustomEvent('dsh-desktop:report', { detail: {
+            message: error?.message || t('操作失败，请重试'), error: true,
+          } }))
+        }
+
+        function SidebarTabMenu({ SessionProvider, renderSlot }) {
+          useLocale(React)
+          const [target, setTarget] = React.useState(null)
+          React.useSyncExternalStore(side.openTabs.subscribe, side.openTabs.getSnapshot, side.openTabs.getSnapshot)
+          const dismiss = React.useCallback(() => {
+            setTarget(null)
+            if (target?.trigger.isConnected) target.trigger.focus({ preventScroll: true })
+          }, [target])
+          React.useLayoutEffect(() => {
+            function show(event, trigger) {
+              if (!desktop()) return false
+              const sessionId = trigger.closest('[data-sidebar-right-session]')?.dataset.sidebarRightSession
+              if (!sessionId || side.mounted.getSnapshot() !== sessionId) return false
+              const tab = side.tabsIn(sessionId).find(tab => tab.id === trigger.dataset.dockkitTab)
+              if (!tab) return false
+              const rect = trigger.getBoundingClientRect()
+              const point = event.clientX || event.clientY
+                ? { x: event.clientX, y: event.clientY } : { x: rect.left, y: rect.bottom }
+              trigger.focus({ preventScroll: true })
+              setTarget({ tab, sessionId, trigger, point,
+                anchor: () => ({ left: point.x, right: point.x, top: point.y, bottom: point.y }) })
+              return true
+            }
+            function openWithKeyboard(event) {
+              if (!desktop() || event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+                  !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return
+              const trigger = event.target.closest?.('[data-sidebar-right-session] [data-dockkit-tab]')
+              if (!trigger) return
+              event.preventDefault()
+              event.stopPropagation()
+              trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+            }
+            function modeChanged() { if (!desktop()) setTarget(null) }
+            window.__DSH_SIDEBAR_TAB_MENU__ = show
+            document.addEventListener('keydown', openWithKeyboard, true)
+            document.addEventListener(CHANGE_EVENT, modeChanged)
+            return () => {
+              if (window.__DSH_SIDEBAR_TAB_MENU__ === show) delete window.__DSH_SIDEBAR_TAB_MENU__
+              document.removeEventListener('keydown', openWithKeyboard, true)
+              document.removeEventListener(CHANGE_EVENT, modeChanged)
+            }
+          }, [])
+          React.useEffect(() => {
+            if (!target) return
+            const frame = requestAnimationFrame(() => document.querySelector('.dshSidebarTabMenu:not([data-dsh-ghost]) button:not(:disabled)')?.focus({ preventScroll: true }))
+            const observer = new MutationObserver(() => {
+              if (!target.trigger.isConnected || target.trigger.closest('[hidden], [aria-hidden="true"]')) setTarget(null)
+            })
+            observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-hidden'] })
+            return () => {
+              cancelAnimationFrame(frame)
+              observer.disconnect()
+            }
+          }, [target])
+          if (!target || !desktop()) return null
+
+          const { tab, sessionId } = target
+          const closeable = closeableTabs(sessionId)
+          const items = tabCloseItems({
+            one: closeable.some(candidate => candidate.id === tab.id),
+            others: closeable.some(candidate => candidate.id !== tab.id),
+            all: closeable.length > 0,
+          })
+          function select(action) {
+            dismiss()
+            if (side.mounted.getSnapshot() !== sessionId) return
+            const targets = closeableTabs(sessionId).filter(candidate =>
+              action === 'all' || (action === 'one' ? candidate.id === tab.id : candidate.id !== tab.id))
+            // A guide can only be closed while another docked tab is available.
+            const ids = targets.sort((a, b) => Number(b.kind === 'guide') - Number(a.kind === 'guide')).map(candidate => candidate.id)
+            try {
+              if (action === 'others') side.focus(tab.id)
+              if (side[batchClose]) side[batchClose](sessionId, ids, closeError)
+              else for (const id of ids) side.closeIn(sessionId, id)
+            } catch (error) { closeError(error) }
+          }
+          return h(Menu, { open: true, anchor: null, portal: true, compact: true, autoFocus: true,
+            listClassName: 'dshSidebarTabMenu', anchorPoint: target.point, getAnchorRect: target.anchor,
+            items, onClose: dismiss, onSelect: select,
+            children: h(SessionProvider, null, renderSlot(itemSlot, { tab, dismiss })),
+          })
+        }
+
+        // Keep session-scoped extensions (including terminal restart/switch rows)
+        // inside the same menu on both the old dock and the new registry runtime.
+        child.slots.inject(sourceSlot, () => child.slots.inject('shell.overlay', () => {
+          const remove = child.slots.register({ name: 'shell.overlay', id: 'desktop-sidebar-tab-menu',
+            children: { [itemSlot]: child.slots.spec(sourceSlot) },
+          }, SidebarTabMenu)
+          let mirrored = []
+          function sync() {
+            mirrored.reverse().forEach(dispose => dispose())
+            mirrored = child.slots.entriesOfSlot(sourceSlot).map(entry => child.slots.register({
+              ...entry.options, name: itemSlot, inject: entry.inject, locale: entry.locale, store: entry.store,
+            }, entry.component))
+          }
+          sync()
+          const off = child.slots.subscribe(sourceSlot, sync)
+          return () => { off(); mirrored.reverse().forEach(dispose => dispose()); remove() }
+        }))
+      })
+    }
+
     /** Give the terminal guide the same short title as the other sidebar entries. */
     function bindTerminalGuide(ctx) {
       if (typeof ctx.slots.entries !== 'function' || typeof ctx.slots.subscribe !== 'function') return
@@ -2308,6 +2436,182 @@ var React = require('react')
       }
     }
 
+    function bindMarkdownImageMenu(ctx) {
+      if (!Menu || typeof primitives?.ImageLightbox !== 'function') return
+      ctx.inject(['sidebarRight', 'remote', 'remote.session'], function (child) {
+        const { sidebarRight, remote } = child
+        const fileRoute = new URL('api/file', document.baseURI)
+        const refreshes = new WeakMap()
+        let menuId = 0
+        let refreshId = 0
+
+        // File operations moved out of the Session API in newer runtimes.
+        function desktopFiles() {
+          return child.get?.('remote.desktopFiles') || {
+            canOpen: () => remote.session.canOpenWorkspacePath(),
+            applications: (request, signal) => remote.session.workspacePathApplications(request, signal),
+            open: request => remote.session.openWorkspacePath(request),
+          }
+        }
+
+        function imagePath(url) {
+          if (url.protocol !== fileRoute.protocol || url.host !== fileRoute.host || url.pathname !== fileRoute.pathname) return null
+          const path = url.searchParams.get('path')
+          return path && /^(?:[a-z]:[/\\]|\/(?![/\\]))/i.test(path) && !/[\x00-\x1f\x7f]/.test(path) ? path : null
+        }
+
+        async function refresh(target) {
+          const url = new URL(target.source)
+          const revision = ++refreshId
+          refreshes.set(target.image, revision)
+          url.searchParams.set('_dsh_image_refresh', `${Date.now()}-${revision}`)
+          const fresh = new Image()
+          fresh.referrerPolicy = target.image.referrerPolicy
+          fresh.src = url.href
+          await fresh.decode()
+          if (refreshes.get(target.image) === revision && target.image.isConnected && target.image.src === target.source) {
+            target.image.src = url.href
+          }
+        }
+
+        function openTab(target) {
+          const paneId = target.image.closest('[data-dockkit-pane]')?.dataset.dockkitPane
+          const options = { paneId, revealIfOpened: false }
+          if (target.path) {
+            const address = target.image.closest('[data-textpreview-url]').dataset.textpreviewUrl
+            const session = /^dsh-resource:\/\/file\/session\/([^/]+)\//.exec(address)?.[1]
+              || encodeURIComponent(sidebarRight.mounted.getSnapshot())
+            sidebarRight.openResource(`dsh-resource://file/session/${session}/${encodeURIComponent(target.path)}`, options)
+          } else {
+            sidebarRight.openTab('browser', { ...options, params: { url: target.source } })
+          }
+        }
+
+        function reportError(error) {
+          document.dispatchEvent(new CustomEvent('dsh-desktop:report', { detail: {
+            message: t('图片操作失败：') + (error?.message || String(error)), error: true,
+          } }))
+        }
+
+        function ImageActions({ target, onClose, onView }) {
+          const [native, setNative] = React.useState(null)
+          const dismiss = React.useCallback(() => {
+            onClose()
+            if (target.focus?.isConnected) target.focus.focus({ preventScroll: true })
+          }, [onClose, target])
+          React.useEffect(() => {
+            if (!target.path) return
+            const abort = new AbortController()
+            void (async () => {
+              let available = false
+              try {
+                const result = await target.files.canOpen()
+                if (abort.signal.aborted) return
+                available = result.ok && result.value
+                setNative({ available, apps: null })
+                if (!available) return
+                const apps = await target.files.applications({ path: target.path }, abort.signal)
+                if (!apps.ok) throw apps.error
+                if (!abort.signal.aborted) setNative({ available, apps: apps.value })
+              } catch {
+                if (!abort.signal.aborted) setNative({ available, apps: [], failed: true })
+              }
+            })()
+            return () => abort.abort()
+          }, [target])
+          React.useEffect(() => {
+            // The portalled menu can receive focus once its position is set.
+            const frame = requestAnimationFrame(() => {
+              const menu = document.querySelector('.dshMarkdownImageMenu:not([data-dsh-ghost])')
+              menu?.setAttribute('aria-label', t('图片操作'))
+              menu?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true })
+            })
+            const observer = new MutationObserver(() => {
+              if (!target.image.isConnected || !target.image.getClientRects().length || target.image.closest('[hidden], [aria-hidden="true"]')) onClose()
+            })
+            observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-hidden'] })
+            return () => { cancelAnimationFrame(frame); observer.disconnect() }
+          }, [target, onClose])
+
+          const applications = native?.apps?.map(app => ({
+            id: 'app:' + app.id, label: app.default ? t('{0}（默认）', [app.name]) : app.name,
+            icon: app.icon ? h('img', { src: app.icon, width: 16, height: 16, alt: '' }) : undefined,
+          }))
+          const canOpenWith = target.path && native?.available !== false
+          const openWith = applications?.length ? applications : [{ id: 'unavailable', disabled: true,
+            label: t(native?.failed ? '应用列表读取失败' : native?.apps ? '没有可用的应用' : '正在加载…') }]
+          const items = [
+            { id: 'view', label: t('查看') },
+            { id: 'tab', label: t('在新标签页打开') },
+            { id: 'open', label: t('打开...'), disabled: !canOpenWith, submenu: canOpenWith ? openWith : undefined },
+            { id: 'copy', label: t('复制图片'),
+              disabled: typeof window.__TAURI__?.core?.invoke !== 'function' && (!navigator.clipboard?.write || typeof ClipboardItem !== 'function') },
+            { id: 'refresh', label: t('刷新图片') },
+            { id: 'reveal', label: t('打开所在位置'), disabled: !native?.available },
+          ]
+          const select = async id => {
+            dismiss()
+            if (!target.image.isConnected) return
+            try {
+              if (id === 'view') onView(target)
+              else if (id === 'tab') openTab(target)
+              else if (id === 'copy') await target.copy(target.source)
+              else if (id === 'refresh') await refresh(target)
+              else {
+                const path = target.path
+                const result = await target.files.open(id === 'reveal'
+                  ? { path, action: 'reveal' } : { path, application: id.slice(4) })
+                if (!result.ok) throw result.error
+              }
+            } catch (error) { reportError(error) }
+          }
+          return h(Menu, { open: true, anchor: null, portal: true, compact: true, autoFocus: true,
+            // Current runtimes use CSS anchors; older ones measure a virtual rect.
+            listClassName: 'dshMarkdownImageMenu', anchorPoint: target.point, getAnchorRect: target.anchor,
+            items, onClose: dismiss, onSelect: select })
+        }
+
+        function MarkdownImageSurfaces() {
+          useLocale(React)
+          const [target, setTarget] = React.useState(null)
+          const [viewer, setViewer] = React.useState(null)
+          const closeMenu = React.useCallback(() => setTarget(null), [])
+          const closeViewer = React.useCallback(() => setViewer(null), [])
+          React.useLayoutEffect(() => {
+            function show(event, image, copy) {
+              const source = image.currentSrc || image.src
+              if (!source) return false
+              const url = new URL(source)
+              const path = imagePath(url)
+              if (!path && !['http:', 'https:'].includes(url.protocol)) return false
+              const { clientX: x, clientY: y } = event
+              setTarget({ id: ++menuId, image, source, path, copy, files: desktopFiles(), focus: document.activeElement, point: { x, y },
+                anchor: () => ({ left: x, right: x, top: y, bottom: y }) })
+              return true
+            }
+            function modeChanged() {
+              if (document.documentElement.getAttribute('data-dsh-ui') === 'vanilla') {
+                closeMenu()
+                closeViewer()
+              }
+            }
+            window.__DSH_MARKDOWN_IMAGE_MENU__ = show
+            document.addEventListener(CHANGE_EVENT, modeChanged)
+            return () => {
+              if (window.__DSH_MARKDOWN_IMAGE_MENU__ === show) delete window.__DSH_MARKDOWN_IMAGE_MENU__
+              document.removeEventListener(CHANGE_EVENT, modeChanged)
+            }
+          }, [closeMenu, closeViewer])
+          return h(React.Fragment, null,
+            target && h(ImageActions, { key: target.id, target, onClose: closeMenu, onView: setViewer }),
+            viewer && h(primitives.ImageLightbox, { src: viewer.source, alt: viewer.image.alt, onClose: closeViewer,
+              labels: { dialog: t('图片预览'), close: t('关闭图片预览') } }))
+        }
+
+        child.slots.inject('shell.overlay', () => child.slots.register({ name: 'shell.overlay', id: 'desktop-markdown-image-menu' }, MarkdownImageSurfaces))
+      })
+    }
+
     function apply(ctx) {
       const navigation = createStore({ ...sessionNavigationSettings(), ready: false })
       bindTerminalGuide(ctx)
@@ -2316,6 +2620,8 @@ var React = require('react')
       bindConversationTabs(ctx)
       bindResidentConversationHeader(ctx)
       bindSessionTabs(ctx, navigation)
+      bindSidebarTabMenu(ctx)
+      bindMarkdownImageMenu(ctx)
       if (Tooltip) {
         var TriggerMenuTooltips = createTriggerMenuTooltips()
         ctx.slots.inject('shell.overlay', function () {

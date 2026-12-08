@@ -443,6 +443,78 @@ html:not([data-dsh-ui='vanilla']) body :where([data-document-zoom-frame]:has([da
   transition: opacity 180ms ease, transform 180ms cubic-bezier(.2, .8, .2, 1);
 }
 
+/* Both attachment and Markdown lightboxes keep their native image and close
+   button. Clip only the enlarged image; the controls stay above the canvas. */
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom] {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom] > [class*='_stage'] {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom][data-dsh-image-ready] > img,
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom][data-dsh-image-ready] > [class*='_stage'] > img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--dsh-image-width);
+  height: var(--dsh-image-height);
+  max-width: none;
+  max-height: none;
+  transform: translate(calc(-50% + var(--dsh-image-x)), calc(-50% + var(--dsh-image-y)));
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom][data-dsh-image-dragging] img {
+  cursor: grabbing;
+}
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom] > button,
+html:not([data-dsh-ui='vanilla']) body [data-dsh-image-zoom] > [class*='_stage'] > button {
+  z-index: 2;
+}
+.dshImageZoom {
+  position: absolute;
+  z-index: 2;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border: .5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg, 12px);
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 70%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px #0003;
+}
+.dshImageZoom button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dshImageZoom button[aria-haspopup] { min-width: 58px; }
+.dshImageZoom button:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.dshImageZoom button:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
+.dshImageZoom button:disabled { opacity: .4; cursor: default; }
+@media (pointer: coarse) {
+  .dshImageZoom button { min-width: 44px; height: 44px; }
+}
+
 /* Round the expanded reasoning header and soften only its sticky background. */
 html:not([data-dsh-ui='vanilla']) body [data-variant='think'][data-expanded] > [data-open] > [data-disclosure-row] {
   border-radius: 8px;
@@ -628,14 +700,31 @@ html:not([data-dsh-ui='vanilla']):is([data-dsh-composer-material='frosted'], [da
   }
 }
 
-/* Dialog materials have their own strengths. Only the panel is filtered; the
-   full-screen mask, image viewer, menus and text keep their native rendering. */
-html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)) {
+/* Use the expanded button's outline at both native sidebar sizes. */
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body [data-slot='sidebar'] button[class*='_newSession'] {
+  --dsh-dialog-fill: var(--dsh-palette-dialog, var(--dsw-alias-bg-layer-2));
+  background: var(--dsh-dialog-fill);
+  border: .5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-primary);
+}
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body [data-slot='sidebar'] button[class*='_newSession']:hover {
+  --dsh-dialog-fill: var(--dsw-alias-button-floating-hover);
+}
+
+/* Dialog panels and the sidebar's new-session button share material strengths. */
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body :is(
+  :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)),
+  [data-slot='sidebar'] button[class*='_newSession']
+) {
   --dsh-dialog-tint: min(calc(var(--dsh-dialog-strength) * 144%), calc(48% + var(--dsh-dialog-strength) * 48%));
   --dsh-dialog-shine: rgb(255 255 255 / min(100%, calc(var(--dsh-dialog-strength) * 120%)));
   --dsh-dialog-blur: calc(var(--dsh-dialog-strength) * 36px);
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body[data-ds-dark-theme] :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)) {
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body[data-ds-dark-theme] :is(
+  :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)),
+  [data-slot='sidebar'] button[class*='_newSession']
+) {
   --dsh-dialog-tint: min(calc(var(--dsh-dialog-strength) * 116%), calc(26% + var(--dsh-dialog-strength) * 64%));
   --dsh-dialog-shine: rgb(255 255 255 / calc(var(--dsh-dialog-strength) * 24%));
 }
@@ -644,31 +733,43 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material] body[data-ds-dark-th
 html:not([data-dsh-ui='vanilla']):is([data-dsh-dialog-material='glass'], [data-dsh-dialog-material='frosted'], [data-dsh-dialog-material='transparent']) body [data-shortcut-modal='settings'] > :is(nav, [class*='_options']) {
   background: transparent;
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material='glass'] body :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)) {
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material='glass'] body :is(
+  :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)),
+  [data-slot='sidebar'] button[class*='_newSession']
+) {
   --dsh-dialog-strength: var(--dsh-dialog-glass-strength, .5);
   background: linear-gradient(135deg, rgb(255 255 255 / calc(var(--dsh-dialog-strength) * 24%)), transparent 55%),
-    color-mix(in srgb, var(--dsw-alias-bg-layer-2) var(--dsh-dialog-tint), transparent);
+    color-mix(in srgb, var(--dsh-dialog-fill, var(--dsw-alias-bg-layer-2)) var(--dsh-dialog-tint), transparent);
   box-shadow: inset 0 1px 0 var(--dsh-dialog-shine), inset 0 0 0 1px var(--dsh-dialog-shine), 0 8px 24px rgb(0 0 0 / calc(var(--dsh-dialog-strength) * 24%));
   -webkit-backdrop-filter: blur(var(--dsh-dialog-blur)) saturate(calc(100% + var(--dsh-dialog-strength) * 60%));
   backdrop-filter: blur(var(--dsh-dialog-blur)) saturate(calc(100% + var(--dsh-dialog-strength) * 60%));
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material='frosted'] body :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)) {
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material='frosted'] body :is(
+  :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)),
+  [data-slot='sidebar'] button[class*='_newSession']
+) {
   --dsh-dialog-strength: var(--dsh-dialog-frosted-strength, .5);
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) var(--dsh-dialog-tint), transparent);
+  background: color-mix(in srgb, var(--dsh-dialog-fill, var(--dsw-alias-bg-layer-2)) var(--dsh-dialog-tint), transparent);
   box-shadow: none;
   -webkit-backdrop-filter: blur(var(--dsh-dialog-blur));
   backdrop-filter: blur(var(--dsh-dialog-blur));
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material='transparent'] body :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)) {
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) var(--dsh-dialog-transparent-tint, 80%), transparent);
+html:not([data-dsh-ui='vanilla'])[data-dsh-dialog-material='transparent'] body :is(
+  :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)),
+  [data-slot='sidebar'] button[class*='_newSession']
+) {
+  background: color-mix(in srgb, var(--dsh-dialog-fill, var(--dsw-alias-bg-layer-2)) var(--dsh-dialog-transparent-tint, 80%), transparent);
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 /* Opaque leaves the original panel colors, borders and elevation intact. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html:not([data-dsh-ui='vanilla']):is([data-dsh-dialog-material='glass'], [data-dsh-dialog-material='frosted']) body :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)) {
-    background: var(--dsw-alias-bg-layer-2);
+  html:not([data-dsh-ui='vanilla']):is([data-dsh-dialog-material='glass'], [data-dsh-dialog-material='frosted']) body :is(
+    :is([role='dialog'][aria-modal='true'], [role='dialog'][class*='_dialog_'], [role='alertdialog']):not([data-dsh-chrome='layer']):not(:has(> img)),
+    [data-slot='sidebar'] button[class*='_newSession']
+  ) {
+    background: var(--dsh-dialog-fill, var(--dsw-alias-bg-layer-2));
   }
 }
 
@@ -2316,6 +2417,11 @@ html:not([data-dsh-ui='vanilla']) body :where([role='dialog'] [class*='_navList'
 html:not([data-dsh-ui='vanilla']) body :where([role='dialog'] [class*='_navList']) > button:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: -2px;
+}
+
+html:not([data-dsh-ui='vanilla']) body [data-slot='settings.section']
+  :has(> [data-slot='settings.general.group'] > [data-slot-item] > [data-slot='settings.general.item']) {
+  background: transparent;
 }
 
 /* Settings navigation glyphs use the same 16px grid and 1.3px outline as the

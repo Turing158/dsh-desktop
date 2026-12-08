@@ -54,17 +54,10 @@
  * `anchor.getBoundingClientRect()`; passing `getAnchorRect` returns the trigger's
  * rect directly, which anchors each menu under its own button.
  *
- * ## What the actions call
+ * The session menu uses the sidebar's context-menu service or its menu item slot.
  *
- * Real services, not synthesized clicks: `uiWorkspace` for session operations and
- * `workspaces` for project ones. That is what the sidebar's own row menus do
- * underneath. Two exceptions, both deliberate:
- *
- *   - **Rename** opens a dialog here rather than the app's, because the sidebar's
- *     rename dialog is internal `useState` with no way to trigger it externally.
- *     It calls the same `rename` methods the sidebar's dialog does.
- *   - **Settings** uses the shell store published by `sidebar.settings`. Older
- *     releases without that store use the original accessible trigger button.
+ * Project actions use `workspaces`. Settings uses the `sidebar.settings` shell
+ * store with a trigger-button fallback for older releases.
  */
 
 window.__ModuleLoader__.load({
@@ -855,8 +848,7 @@ var React = require('react')
     }
 
     /**
-     * The 会话 menu: the current session's own actions, matching what the
-     * sidebar's session row offers.
+     * Compatibility menu for runtimes that provide no sidebar session menu.
      *
      * The LAST item is this project's own addition, below a separator: `reveal`
      * opens the session's directory. It is a SUBMENU — labelled 打开… — whose
@@ -2068,7 +2060,7 @@ var React = require('react')
       var setAppVersion = appVersionState[1]
 
       /**
-       * The applications the host resolved, for the 会话 menu's 打开… submenu.
+       * Applications for the compatibility session menu's 打开… submenu.
        *
        * `null` means "not read yet", which is what the menu shows before the first
        * open — the read is kicked off when the menu opens, so the bar's own mount
@@ -2100,6 +2092,7 @@ var React = require('react')
         var disposers = []
         if (ctx.sessions) disposers.push(ctx.sessions.list.subscribe(bumpRevision))
         if (ctx.workspaces) disposers.push(ctx.workspaces.list.subscribe(bumpRevision))
+        if (props.renderSlot) disposers.push(ctx.slots.subscribe(TITLEBAR_SESSION_MENU_SLOT, bumpRevision))
         return function () {
           for (var i = 0; i < disposers.length; i += 1) disposers[i]()
         }
@@ -2233,11 +2226,8 @@ var React = require('react')
        */
       function openThis(id) {
         refreshClipboard()
-        // The 会话 menu's submenu lists the host's applications, so the catalog is
-        // read when that menu opens rather than at mount: the bar costs no request
-        // until the user asks for something that needs one, and a later change to
-        // the installed set is picked up on the next open.
-        if (id === 'session') refreshOpenApps()
+        // The shared sidebar menu loads its own application catalog.
+        if (id === 'session' && !sharedSessionMenu) refreshOpenApps()
         setOpenMenu(id)
       }
 
@@ -2644,12 +2634,15 @@ var React = require('react')
       // ---- rendering -------------------------------------------------------
 
       var session = currentSession(ctx)
+      var contextMenus = ctx.get?.('contextMenus')
+      var nativeSessionMenu = session !== undefined && typeof contextMenus?.open === 'function' &&
+        contextMenus.registeredKinds?.getSnapshot().includes('session')
+      var sidebarSessionMenu = session !== undefined && props.renderSlot &&
+        ctx.slots.entriesOfSlot(TITLEBAR_SESSION_MENU_SLOT).length > 0
+      var sharedSessionMenu = nativeSessionMenu || sidebarSessionMenu
       var workspace = currentWorkspace(ctx)
       var canEdit = hasSelection()
-      // A workspace's own `path` is the directory both 会话 ▸ 打开… and
-      // 项目 ▸ 在资源管理器打开 act on, because a session's directory IS its
-      // workspace's. Read from the same service `currentWorkspace` uses, so the
-      // two can never disagree about which project is current.
+      // The project menu and the compatibility session menu use the workspace path.
       var revealPath = workspace === undefined ? undefined : workspace.path
       var canReveal = typeof revealPath === 'string' && revealPath !== ''
 
@@ -2676,7 +2669,7 @@ var React = require('react')
         if (!hasHost()) items = items.filter(function (item) {
           return !['reveal', 'reveal-separator', 'copy-session', 'copy-link', 'dsh-update', 'workspace-reveal', 'paste'].includes(item.id)
         })
-        return h(Menu, {
+        var menu = {
           open: openMenu === id,
           onClose: closeMenu,
           items: items,
@@ -2700,7 +2693,14 @@ var React = require('react')
             },
             label,
           ),
-        })
+        }
+        if (id === 'session' && sharedSessionMenu) {
+          var target = sidebarSessionTarget(ctx, session.id, nativeSessionMenu)
+          return nativeSessionMenu
+            ? h(NativeTitlebarSessionMenu, { menu: menu, session: target, registry: contextMenus })
+            : props.renderSlot(TITLEBAR_SESSION_MENU_SLOT, { menu: menu, session: target })
+        }
+        return h(Menu, menu)
       }
 
       function controlButton(label, onClick, children, extraClass) {
@@ -3046,34 +3046,132 @@ var React = require('react')
       })
     }
 
+    var SIDEBAR_SESSION_MENU_ITEMS = 'sidebar.workspaces.session.menu.item'
+    var TITLEBAR_SESSION_MENU_SLOT = 'desktop.titlebar.session.menu'
+
+    function mirrorSessionMenuEntries(ctx, itemSlot, iconSlot) {
+      var disposers = []
+      function mirror(source, name) {
+        if (!ctx.slots.spec(name)) return
+        ctx.slots.entriesOfSlot(source).forEach(function (entry) {
+          disposers.push(ctx.slots.register(Object.assign({}, entry.options, {
+            name: name, inject: entry.inject, locale: entry.locale, store: entry.store,
+          }), entry.component))
+        })
+      }
+      mirror(SIDEBAR_SESSION_MENU_ITEMS, itemSlot)
+      if (iconSlot) mirror('contextMenu.icon', iconSlot)
+      return function () { disposers.reverse().forEach(function (dispose) { dispose() }) }
+    }
+
+    function sidebarSessionTarget(ctx, id, native) {
+      var summary = ctx.sessions.list.getSnapshot().byId[id]
+      var workspace = ctx.workspaces.list.getSnapshot().items.find(function (item) { return item.sessionIds.includes(id) })
+      // Legacy sidebar rows only expose their workspace's directory.
+      var directory = [native ? summary?.cwd : undefined, workspace?.path].find(function (path) {
+        return typeof path === 'string' && /^(?:[a-z]:[\\/]|\\\\|\/)/i.test(path)
+      })
+      return { id: id, title: summary?.blank ? '' : summary?.title?.trim() ?? '', directory: directory }
+    }
+
+    function NativeTitlebarSessionMenu({ menu, session, registry }) {
+      var target = React.useMemo(function () {
+        return { kind: 'session', value: { sessionId: session.id, displayTitle: session.title } }
+      }, [session.id, session.title])
+      var isOpen = function () { return registry.active.getSnapshot() === target }
+      var open = React.useSyncExternalStore(registry.active.subscribe, isOpen, isOpen)
+      React.useEffect(function () {
+        return function () { if (isOpen()) registry.close() }
+      }, [registry, target])
+      function toggle(event) {
+        event.stopPropagation()
+        if (isOpen()) { registry.close(); return }
+        menu.onClose()
+        event.currentTarget.focus({ preventScroll: true })
+        var rect = event.currentTarget.getBoundingClientRect()
+        registry.open(target, { x: rect.left, y: rect.bottom }, { button: 'desktop-titlebar-session' })
+      }
+      return React.cloneElement(menu.anchor, {
+        className: 'dshTb__item' + (open ? ' dshTb__item--open' : ''),
+        'data-context-menu-trigger': '',
+        'data-dsh-titlebar-session-id': session.id,
+        'data-dsh-titlebar-session-path': session.directory,
+        'aria-expanded': open,
+        onClick: toggle,
+        onKeyDown: function (event) {
+          if (event.key === 'ArrowDown' && !open) { event.preventDefault(); toggle(event) }
+        },
+      })
+    }
+
+    function bindTitlebarSessionMenu(ctx) {
+      if (typeof ctx.slots.spec !== 'function') return
+      ctx.slots.inject(SIDEBAR_SESSION_MENU_ITEMS, function () {
+        return ctx.slots.inject(TITLEBAR_SESSION_MENU_SLOT, function () {
+          var itemSlot = 'desktop.titlebar.session.menu.item'
+
+          function MenuTarget({ id, directory }) {
+            var anchor = React.useRef(null)
+            React.useLayoutEffect(function () {
+              var menu = anchor.current?.closest('[role="menu"]')
+              if (!menu) return
+              menu.setAttribute('data-dsh-titlebar-session-id', id)
+              if (directory) menu.setAttribute('data-dsh-titlebar-session-path', directory)
+              return function () {
+                menu.removeAttribute('data-dsh-titlebar-session-id')
+                menu.removeAttribute('data-dsh-titlebar-session-path')
+              }
+            }, [id, directory])
+            return h('span', { ref: anchor, hidden: true })
+          }
+
+          function TitlebarSessionMenu({ menu, session, renderSlot }) {
+            return h(Menu, Object.assign({}, menu, {
+              items: [],
+              children: menu.open && h(React.Fragment, null,
+                renderSlot(itemSlot, { sessionId: session.id, displayTitle: session.title }, {
+                  hookContext: [true, function (open) { if (!open) menu.onClose() }],
+                }),
+                h(MenuTarget, { id: session.id, directory: session.directory })),
+            }))
+          }
+
+          var remove = ctx.slots.register({
+            name: TITLEBAR_SESSION_MENU_SLOT, id: 'desktop-titlebar-session-menu',
+            children: { [itemSlot]: ctx.slots.spec(SIDEBAR_SESSION_MENU_ITEMS) },
+          }, TitlebarSessionMenu)
+          var removeItems
+          function syncItems() {
+            removeItems?.()
+            removeItems = mirrorSessionMenuEntries(ctx, itemSlot)
+          }
+          var offItems = ctx.slots.subscribe(SIDEBAR_SESSION_MENU_ITEMS, syncItems)
+          syncItems()
+          return function () { offItems(); removeItems?.(); remove() }
+        })
+      })
+    }
+
     // Compose the desktop header menu from sidebar actions and the native
     // download and feedback handlers in either DSH menu contract.
     function bindHeaderSessionMenu(ctx) {
       if (typeof ctx.slots.entriesOfSlot !== 'function' || typeof ctx.slots.spec !== 'function') return
       var headerSlot = 'conversation.session.header.utilities'
-      var sourceSlot = 'sidebar.workspaces.session.menu.item'
+      var sourceSlot = SIDEBAR_SESSION_MENU_ITEMS
       var mirrorSlot = 'desktop.session.header.menu.item'
       var iconSlot = 'desktop.session.header.menu.icon'
       ctx.slots.inject(sourceSlot, function () {
         return ctx.slots.inject(headerSlot, function () {
-          var original, registry, mounted, removeHeader, removeItems = [], disposed = false, syncing = false
+          var original, registry, mounted, removeHeader, removeItems, disposed = false, syncing = false
           function clear() {
-            removeItems.splice(0).reverse().forEach(function (dispose) { dispose() })
+            removeItems?.()
+            removeItems = undefined
             if (removeHeader) { var dispose = removeHeader; removeHeader = undefined; dispose() }
           }
           function syncItems() {
             if (!removeHeader) return
-            removeItems.splice(0).reverse().forEach(function (dispose) { dispose() })
-            ctx.slots.entriesOfSlot(sourceSlot).forEach(function (entry) {
-              removeItems.push(ctx.slots.register(Object.assign({}, entry.options, {
-                name: mirrorSlot, inject: entry.inject, locale: entry.locale, store: entry.store,
-              }), entry.component))
-            })
-            ctx.slots.entriesOfSlot('contextMenu.icon').forEach(function (entry) {
-              removeItems.push(ctx.slots.register(Object.assign({}, entry.options, {
-                name: iconSlot, inject: entry.inject, locale: entry.locale, store: entry.store,
-              }), entry.component))
-            })
+            removeItems?.()
+            removeItems = mirrorSessionMenuEntries(ctx, mirrorSlot, iconSlot)
           }
           function syncHeader() {
             if (disposed || syncing) return
@@ -3396,6 +3494,7 @@ var React = require('react')
       bindSessionExport(ctx)
       bindHeaderSessionTitle(ctx)
       bindHeaderSessionMenu(ctx)
+      bindTitlebarSessionMenu(ctx)
 
       ctx.slots.inject('shell.overlay', function () {
         return ctx.slots.register(
@@ -3405,9 +3504,10 @@ var React = require('react')
             // Order 0: the bar is a frame edge, not a floating card, so it sits
             // beneath any other overlay an app or plugin adds.
             order: 0,
+            children: { [TITLEBAR_SESSION_MENU_SLOT]: { kind: 'list', scope: 'root' } },
           },
-          function TitleBarSlot() {
-            return h(TitleBar, { ctx: ctx })
+          function TitleBarSlot(props) {
+            return h(TitleBar, { ctx: ctx, renderSlot: props?.renderSlot })
           },
         )
       })

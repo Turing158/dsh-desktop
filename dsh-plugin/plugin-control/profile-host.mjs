@@ -17,14 +17,16 @@ export async function createProfileControl(ctx) {
   const runtimeVersion = JSON.parse(readFileSync(ctx.profileContext.installAnchor, 'utf8')).version
   const find = id => [...ctx.loader.entries()].find(entry => entry.id === id)
   const list = async () => {
-    const inventory = await readPluginInventory(ctx)
+    const packages = ctx.get('pluginPackages')
+    // Preview runtimes require an explicit metadata resolver for the inventory.
+    const inventory = await readPluginInventory(ctx, (specifier, parentURL) => packages?.metaOf?.(specifier, parentURL))
     const manager = ctx.get('pluginManager')
     const rows = manager ? await manager.listPlugins() : inventory.entries.map(row => ({ ...row, readOnlyReason: 'management-unavailable' }))
     return { agentPresets: inventory.agentPresets || [], managementAvailable: Boolean(manager), runtimeVersion,
       rows: rows.map(row => {
         const entry = find(row.entryId)
         let pkg
-        try { pkg = entry && ctx.get('pluginPackages')?.packageOf(row.moduleName, entry.parent.tree.ctx.baseUrl) } catch { /* Unknown metadata cannot certify hot switching. */ }
+        try { pkg = entry && packages?.packageOf?.(row.moduleName, entry.parent.tree.ctx.baseUrl) } catch { /* Unknown metadata cannot certify hot switching. */ }
         const details = { ...row, packageName: pkg?.name, version: pkg?.version }
         const readOnlyReason = protectedReason(details, protectedModules)
         return { ...details, readOnlyReason, ...hotCapability(details, runtimeVersion, policies,

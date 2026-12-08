@@ -256,23 +256,44 @@
   }
 
   // dsh-plugin/file-editor/close-guard.mjs
+  var batchClose = Symbol.for("dsh-desktop.close-sidebar-tabs");
   function createCloseGuard(side, docs) {
     const original = side.removeAfterCleanup;
     if (typeof original !== "function") throw Error(t("\u5F53\u524D DSH \u7248\u672C\u4E0D\u652F\u6301\u6587\u4EF6\u5173\u95ED\u786E\u8BA4"));
     const descriptor = Object.getOwnPropertyDescriptor(side, "removeAfterCleanup");
     const listeners = /* @__PURE__ */ new Set();
     let state = { request: null, busy: false, error: "" }, release = () => {
-    };
+    }, resumeClose = null;
     const publish = (patch) => {
       state = { ...state, ...patch };
       for (const fn of listeners) fn();
     };
     const clear = () => {
+      resumeClose = null;
       release();
       release = () => {
       };
       publish({ request: null, busy: false, error: "" });
     };
+    function closeTabs(sessionId, tabIds, onError) {
+      if (state.request) return;
+      const remaining = tabIds.slice();
+      function next() {
+        while (remaining.length && side.mounted.getSnapshot() === sessionId) {
+          try {
+            side.closeIn(sessionId, remaining.shift());
+          } catch (error) {
+            onError(error);
+            return;
+          }
+          if (state.request) {
+            resumeClose = next;
+            return;
+          }
+        }
+      }
+      next();
+    }
     const prune = (tab, doc) => {
       if (!side.openTabs.getSnapshot().some((value) => value.contentId === tab.contentId) && docs.documents.get(tab.contentId) === doc) docs.documents.delete(tab.contentId);
     };
@@ -308,6 +329,7 @@
         clear();
         return;
       }
+      const next = resumeClose;
       try {
         if (request.kind === "reload") {
           publish({ busy: true, error: "" });
@@ -326,9 +348,12 @@
         if (state.request === request) clear();
       } catch (error) {
         if (state.request === request) publish({ busy: false, error: error.message || t("\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5") });
+        return;
       }
+      next?.();
     }
     side.removeAfterCleanup = intercept;
+    side[batchClose] = closeTabs;
     return {
       getSnapshot: () => state,
       subscribe(fn) {
@@ -368,6 +393,7 @@
       dispose() {
         clear();
         listeners.clear();
+        if (side[batchClose] === closeTabs) delete side[batchClose];
         if (side.removeAfterCleanup !== intercept) return;
         if (descriptor) Object.defineProperty(side, "removeAfterCleanup", descriptor);
         else delete side.removeAfterCleanup;
@@ -635,7 +661,7 @@
       function CloseDialog() {
         useLocale(React);
         const state = React.useSyncExternalStore(closeGuard.subscribe, closeGuard.getSnapshot, closeGuard.getSnapshot);
-        return state.request ? h(UnsavedDialog, { state }) : null;
+        return state.request ? h(UnsavedDialog, { key: state.request.tab.id, state }) : null;
       }
       function UnsavedDialog({ state }) {
         useLocale(React);
