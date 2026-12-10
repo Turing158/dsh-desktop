@@ -692,22 +692,6 @@ test('the overlay decorates the page when the mode is desktop', () => {
   assert.equal(document.documentElement.getAttribute('data-dsh-ready'), '1')
 })
 
-test('the app name leads the desktop window title and the workspace leads the browser title', () => {
-  for (const [desktop, title] of [
-    [true, 'dsh desktop — My workspace'],
-    [false, 'My workspace — dsh desktop'],
-  ]) {
-    const { document } = createPage()
-    const project = new FakeElement('div', '_projectRow_abc123')
-    project.textContent = 'My workspace'
-    document.querySelector('[class*="_sidebarCol"]').append(project)
-
-    runOverlay(document, { desktop })
-
-    assert.equal(document.title, title)
-  }
-})
-
 test('the composer is decorated when nested in a pruned chat subtree', () => {
   const { document, composerCard } = createPage()
   const center = composerCard.parentElement

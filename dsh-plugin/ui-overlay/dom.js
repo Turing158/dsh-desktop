@@ -381,10 +381,7 @@
     // Reject empty or absurd values (a row containing half the tree).
     if (name.length === 0 || name.length > 48) return
 
-    // Windows clips long process and window labels. Put the app name first
-    // in the desktop WebView while keeping the workspace first in browser tabs.
-    var desktop = typeof window.__TAURI__?.core?.invoke === 'function'
-    var next = desktop ? 'dsh desktop — ' + name : name + ' — dsh desktop'
+    var next = name + ' — dsh desktop'
     if (document.title !== next) document.title = next
   }
 
