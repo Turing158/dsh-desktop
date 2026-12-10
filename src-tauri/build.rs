@@ -12,7 +12,10 @@ fn main() {
         println!("cargo:rustc-link-arg-examples=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg-examples=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
     }
-    tauri_build::build()
+    let windows = tauri_build::WindowsAttributes::new()
+        .app_manifest(include_str!("windows/app.manifest"));
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+        .expect("build desktop application resources");
 }
 
 /// Use the same resource map as portable/NSIS so new plugins cannot be omitted

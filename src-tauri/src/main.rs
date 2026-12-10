@@ -85,6 +85,10 @@ fn main() {
     let mut context = tauri::generate_context!();
     #[cfg(debug_assertions)]
     lifecycle_smoke::isolate(&mut context);
+    // Establish the shell identity before runtime checks can show UI and before
+    // Tauri creates the event loop, plugin windows or the WebView2 environment.
+    #[cfg(windows)]
+    let process_identity = notify::set_process_identity(&context.config().identifier);
     let maintenance_coordinator = maintenance::MaintenanceCoordinator::default();
     #[cfg(feature = "single")]
     if !embedded_plugins::check_webview() {
@@ -204,7 +208,11 @@ fn main() {
             let (setup_ready, ready) = std::sync::mpsc::channel();
             let handle = app.handle().clone();
             std::thread::spawn(move || boot(handle, Some(ready)));
-            notify::initialize(app.handle());
+            notify::initialize(
+                app.handle(),
+                #[cfg(windows)]
+                process_identity,
+            );
             #[cfg(debug_assertions)]
             lifecycle_smoke::before_window()?;
             create_main_window(app.handle(), false)?;

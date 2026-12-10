@@ -76,10 +76,13 @@ pub struct Registration {
     pub changed: bool,
 }
 
+pub fn set_process_identity(app_id: &str) -> Result<(), String> {
+    unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) }
+        .map_err(|e| format!("设置 Windows 应用标识失败：{e}"))
+}
+
 pub fn register(app_id: &str) -> Result<Registration, String> {
     let _apartment = Apartment::new().map_err(|e| e.to_string())?;
-    unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) }
-        .map_err(|e| format!("设置通知进程身份失败：{e}"))?;
     #[cfg(debug_assertions)]
     let isolated = std::env::var_os("DSH_DESKTOP_SMOKE_DIR").map(PathBuf::from);
     #[cfg(not(debug_assertions))]

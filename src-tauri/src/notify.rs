@@ -6,6 +6,8 @@
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use self::windows::set_process_identity;
 pub mod sound;
 
 use std::collections::HashMap;
@@ -36,11 +38,11 @@ pub fn capability(transport: &TransportState) -> crate::compatibility::Observati
         plugin_state:"enabled".into(),reason_codes:vec![reason.into()],evidence:vec!["native-notification-service-selector".into()]}
 }
 
-pub fn initialize(app: &AppHandle) {
+pub fn initialize(app: &AppHandle, #[cfg(windows)] process_identity: Result<(), String>) {
     app.manage(sound::Player::default());
     #[cfg(windows)]
     {
-        let registration = windows::register(&app.config().identifier);
+        let registration = process_identity.and_then(|()| windows::register(&app.config().identifier));
         let registration_ready=registration.is_ok();
         match registration {
             Ok(registration) => crate::debug_log(&format!(
