@@ -1231,8 +1231,18 @@ var React = require('react')
     }
 
     function createSection(deps) {
-      return function AppearanceSection() {
-      useLocale(React)
+      // DSH binds a single store per row. Reuse the components with the live
+      // theme snapshot so a second injection cannot displace General's store.
+      const slot = 'settings.general.item'
+      const subscribe = listener => deps.slots.subscribe?.(slot, listener) ?? (() => {})
+      function useThemeRow(id) {
+        const read = () => deps.slots.entriesOfSlot?.(slot).find(entry =>
+          entry.options.id === id && entry.locale === 'settings.theme')?.component
+        return React.useSyncExternalStore(subscribe, read, read)
+      }
+
+      return function AppearanceSection(props = {}) {
+        useLocale(React)
         // The store is the single source the component projects. `useSyncExternalStore`
         // is the supported way to read an external store without tearing, and it
         // is what the app's own rows use through their slot store.
@@ -1241,6 +1251,15 @@ var React = require('react')
           deps.store.getState,
           deps.store.getState,
         )
+        const AppearanceRow = useThemeRow('appearance')
+        const FontSettingsGroup = useThemeRow('font-size')
+        const snapshot = state.theme
+        const size = state.fontSizeOverride ?? readThemeFontSize(snapshot)
+        const useTheme = select => select(snapshot)
+        const useFonts = select => select({
+          fontSizes: { ...snapshot.fontSizes, text: size },
+          fontFamilies: snapshot.fontFamilies,
+        })
 
         return h(
           'div',
@@ -1257,17 +1276,26 @@ var React = require('react')
               maxWidth: '640px',
             },
           },
-          h(OptionGroup, {
-            title: t('主题'),
-            note: window.__DSH_REMOTE_THEME__
-              ? t('主题选择仅保存在当前浏览器；跟随系统会随当前设备的外观自动切换')
-              : t('选择界面配色；跟随系统会随 Windows 外观自动切换'),
-            options: THEME_OPTIONS,
-            value: state.preference,
-            onChange: function (id) {
-              deps.setTheme(id)
-            },
-          }),
+          AppearanceRow && props.t && snapshot
+            ? h('div', { role: 'group', 'aria-label': t('主题') },
+                h(AppearanceRow, { t: props.t, useStore: useTheme, setTheme: deps.setTheme }))
+            : h(OptionGroup, {
+                title: t('主题'),
+                note: window.__DSH_REMOTE_THEME__
+                  ? t('主题选择仅保存在当前浏览器；跟随系统会随当前设备的外观自动切换')
+                  : t('选择界面配色；跟随系统会随 Windows 外观自动切换'),
+                options: THEME_OPTIONS,
+                value: snapshot?.preference ?? 'system',
+                onChange: deps.setTheme,
+              }),
+          FontSettingsGroup && props.t && snapshot?.fontSizes && snapshot.fontFamilies
+            ? h(FontSettingsGroup, {
+                t: props.t,
+                useStore: useFonts,
+                setFontFamily: deps.setFontFamily,
+                setFontSize: deps.setRoleFontSize,
+              })
+            : h(FontSizeRow, { value: size, onChange: deps.setFontSize }),
           h(OptionGroup, {
             title: t('配色方案'),
             options: COLOR_SCHEME_OPTIONS,
@@ -1313,18 +1341,6 @@ var React = require('react')
           }),
           state.reasoningControlError ? h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, state.reasoningControlError) : null,
           h(BackgroundSettings, { state: state, preview: deps.previewBackground, save: deps.saveBackground, error: deps.backgroundError }),
-          h(FontSizeRow, {
-            // The override leads: it is what the page is actually showing. The
-            // runtime's size shows while no out-of-bounds choice is active,
-            // which keeps the select honest with the native stepper's value.
-            value:
-              state.fontSizeOverride !== null && state.fontSizeOverride !== undefined
-                ? state.fontSizeOverride
-                : state.fontSize,
-            onChange: function (px) {
-              deps.setFontSize(px)
-            },
-          }),
           h(OptionGroup, {
             title: t('动画'),
             note: t('控制界面过渡与悬停效果；关闭后所有动画停止'),
@@ -2716,10 +2732,8 @@ var React = require('react')
         return isFontSizeOverride(value) ? value : null
       }
 
-      var first = theme.getTheme()
       var store = createStore({
-        preference: first && first.preference ? first.preference : 'system',
-        fontSize: readThemeFontSize(first),
+        theme: theme.getTheme(),
         fontSizeOverride: readFontSizeOverride(),
         animation: readAnimation(),
         colorScheme: colorScheme(loadedSection()?.colorScheme ?? document.documentElement.getAttribute(COLOR_SCHEME_ATTRIBUTE)),
@@ -2742,12 +2756,7 @@ var React = require('react')
       // by design: continuous updates are documented to arrive only as this event.
       var sync = function (snapshot) {
         if (!snapshot) return
-        // Only the two theme-owned fields: the animation and UI mode are
-        // overlay-owned, and the theme snapshot cannot know them.
-        store.update({
-          preference: snapshot.preference,
-          fontSize: readThemeFontSize(snapshot),
-        })
+        store.update({ theme: snapshot })
         // Every emit ends with the app's presenter writing the snapshot's size
         // into the CSS variable — which would erase an active override. The
         // microtask runs after ALL handlers of this emit have returned, whoever
@@ -3046,13 +3055,19 @@ var React = require('react')
           persistFontSize(px)
           return
         }
-        if (store.getState().fontSizeOverride !== null) {
+        writeNativeFontSize(roleBased ? 'text' : null, px)
+      }
+
+      // The native stepper owns each role's bounds. A code or terminal edit
+      // must leave an existing desktop text-size override alone.
+      function writeNativeFontSize(role, px) {
+        if ((role === null || role === 'text') && store.getState().fontSizeOverride !== null) {
           store.update({ fontSizeOverride: null })
           // Choosing the runtime's existing size emits no change event.
           withdrawFontSize()
           persistFontSize(null)
         }
-        if (roleBased) theme.setFontSize('text', px)
+        if (role !== null) theme.setFontSize(role, px)
         else theme.setFontSize(px)
       }
 
@@ -3168,6 +3183,9 @@ var React = require('react')
 
       var Section = createSection({
         store: store,
+        slots: ctx.slots,
+        setRoleFontSize: writeNativeFontSize,
+        setFontFamily: (role, value) => theme.setFontFamily(role, value),
         setTheme: function (id) {
           theme.setTheme(id)
         },
@@ -3356,6 +3374,7 @@ var React = require('react')
           {
             name: 'settings.section',
             id: 'appearance',
+            locale: 'settings.theme',
             // After General (0), before the sections that follow it, so the list
             // reads general → appearance → models → plugins.
             order: 5,

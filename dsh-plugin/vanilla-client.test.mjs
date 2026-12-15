@@ -465,6 +465,47 @@ function renderSelectorMenu(component) {
   return renderSection(component, (node) => typeof node.type === 'function' && node.type.name === 'Menu')
 }
 
+test('Appearance reuses both native rows and preserves the text override until a text-size edit', () => {
+  const document = createDocument()
+  const { ctx, state } = createContext({ section: { fontSizeOverride: 18 } })
+  function AppearanceRow() {}
+  function FontSettingsGroup() {}
+  const rows = [
+    { options: { id: 'font-size' }, locale: 'settings.theme', component: FontSettingsGroup },
+    { options: { id: 'appearance' }, locale: 'settings.theme', component: AppearanceRow },
+  ]
+  ctx.slots.entriesOfSlot = name => name === 'settings.general.item' ? rows : []
+  const snapshot = {
+    preference: 'dark', fontSizes: { text: 14, code: 11, terminal: 13 },
+    fontFamilies: { text: '', code: 'Consolas', terminal: '' },
+  }
+  const writes = []
+  ctx.theme.getTheme = () => snapshot
+  ctx.theme.setTheme = id => writes.push(['theme', id])
+  ctx.theme.setFontSize = (role, px) => writes.push([role, px])
+  ctx.theme.setFontFamily = (role, family) => writes.push([role, family])
+  loadBundle(document, recordingReact).apply(ctx)
+  assert.equal(state.sections.get('appearance').locale, 'settings.theme')
+  const render = () => state.sectionComponent({ t: key => key }).children
+  const [group, fonts, palette] = render()
+  const theme = group.children[0]
+  assert.equal(theme.type, AppearanceRow)
+  assert.equal(fonts.type, FontSettingsGroup)
+  assert.equal(palette.props.title, '配色方案')
+  assert.equal(theme.props.useStore(s => s.preference), 'dark')
+  assert.equal(fonts.props.useStore(s => s.fontSizes.text), 18)
+  assert.equal(fonts.props.useStore(s => s.fontFamilies.code), 'Consolas')
+  theme.props.setTheme('light')
+  fonts.props.setFontSize('code', 12)
+  fonts.props.setFontFamily('terminal', 'Cascadia Mono')
+  assert.deepEqual(state.writes, [])
+  fonts.props.setFontSize('text', 19)
+  assert.deepEqual(state.writes, [['fontSizeOverride', null]])
+  assert.deepEqual(writes, [['theme', 'light'], ['code', 12], ['terminal', 'Cascadia Mono'], ['text', 19]])
+  state.handlers.get('theme/change')({ ...snapshot, fontSizes: { ...snapshot.fontSizes, text: 19 } })
+  assert.equal(render()[1].props.useStore(s => s.fontSizes.text), 19)
+})
+
 test('role-based theme snapshots keep the displayed content size in sync', () => {
   const document = createDocument()
   const { ctx, state } = createContext()

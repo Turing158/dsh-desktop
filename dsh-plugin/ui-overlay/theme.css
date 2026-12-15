@@ -2462,23 +2462,15 @@ html:not([data-dsh-ui='vanilla']) body [data-slot='settings.section']
 }
 
 /* 鈹€鈹€ 8. appearance section 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
- * Hides the two rows this overlay relocates out of General, so they appear once,
- * in the 澶栬 section, rather than twice.
- *
- * WHY CSS RATHER THAN UNREGISTERING THEM. The theme plugin registers both rows
- * into `settings.general.item` and publishes no way to withdraw a registration 鈥? * a slot's contributor owns its own lifetime. Hiding is the only non-invasive
- * option, and it keeps working if those registrations change order or gain
- * siblings.
- *
- * WHY THE HOOK IS AN ATTRIBUTE, NOT A SELECTOR. The rows carry no id of their own
- * (their wrapper is the single `settings.general.item` element holding every
- * General row) and their CSS-module hashes change between builds. Matching on
- * title text is not possible in CSS at all, since text is not selectable. So the
- * DOM tier finds each group by its title and tags it 鈥?`data-dsh-hidden` 鈥?and
- * the rule below is the only thing that has to stay stable.
+ * Newer DSH wraps list items in an inline display:contents anchor. Hide its
+ * two theme controls before first paint, even when the locale changes.
+ * Older renderers expose bare rows, tagged by the DOM overlay.
  */
-html:not([data-dsh-ui='vanilla']) body [data-slot='settings.general.item'] [data-dsh-relocated='true'] {
-  display: none;
+html:not([data-dsh-ui='vanilla']) body [data-slot='settings.general.item'] > :is(
+  [data-dsh-relocated='true'],
+  [data-slot-item][data-plugin='@deepseek-ai/dsh-client-ui-theme']:has([class*='_themeCube'], [class*='_stepper'])
+) {
+  display: none !important;
 }
 
 /* 鈹€鈹€ 8b. the sidebar's own header 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€

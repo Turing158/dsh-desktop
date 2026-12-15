@@ -56,7 +56,8 @@ export async function checkPopupMaterials(page, { appearance, section, root, pas
   await page.setViewportSize({ width: 1280, height: 840 })
   await group().scrollIntoViewIfNeeded()
   await page.screenshot({ path: join(root, 'popup-settings.png') })
-  await page.getByRole('button', { name: '字号大小', exact: true }).click()
+  await page.getByRole('button', { name: '通用设置', exact: true }).click()
+  await page.getByRole('button', { name: '中文', exact: true }).click()
   const liveMenu = () => page.locator('[role=menu]:visible:not([data-dsh-ghost])').last()
   await liveMenu().waitFor()
   assert.equal((await read(liveMenu())).blur, 9, 'settings dropdown uses popup strength, not Dialog strength')
@@ -157,8 +158,10 @@ export async function checkPopupMaterials(page, { appearance, section, root, pas
   await submenuTrigger.click()
   await page.waitForFunction(() => document.querySelectorAll('[role=menu]:not([data-dsh-ghost])').length >= 2)
   for (const menu of await page.locator('[role=menu]:visible:not([data-dsh-ghost])').all()) assert.equal((await read(menu)).blur, 9)
-  const submenu = page.locator('[data-dsh-desktop=nested-menu]').last()
-  const parentMenu = submenu.locator('xpath=ancestor::*[@role="menu"][1]')
+  // DSH can portal the submenu beside its parent. Locate both by their own items.
+  const menuFor = name => page.getByRole('menuitem', { name }).locator('xpath=ancestor::*[@role="menu"][1]')
+  const parentMenu = menuFor(/^复制\.\.\./)
+  const submenu = menuFor(/^复制深度链接/)
   for (const dark of [false, true]) {
     await page.evaluate(dark => window.__SETTINGS_SMOKE__.configForms.get('ui-theme').set('preference', dark ? 'dark' : 'light'), dark)
     await page.waitForFunction(dark => document.body.hasAttribute('data-ds-dark-theme') === dark, dark)
