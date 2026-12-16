@@ -28,10 +28,10 @@
       || {featureId:'ui-recovery',availability:'unknown',implementation:null,pluginState:'unknown',reasonCodes:['feature-provider-unreported'],evidence:[]})
     window.__DSH_CAPABILITIES__?.refresh()
   }
-  let frozen = false, overlay
+  let frozen = false, overlay, loadingLabel
   // Intentional backend restarts must not look like a failed LAN connection.
   // Include restoration before an adapter registers or the first packet arrives.
-  const isConnectionSuspended = () => frozen || packet?.phase === 'restoring' || (!packet && Boolean(boot?.restoring))
+  const isConnectionSuspended = () => frozen || packet?.phase === 'restoring' || (!packet && Boolean(boot?.restoring)) || Boolean(window.__DSH_DESKTOP_BOOT__?.isReconnecting?.())
   let connectionSuspended = isConnectionSuspended()
   function notifyConnectionState() {
     const next = isConnectionSuspended()
@@ -92,8 +92,15 @@
   }
   function display(text, retry = false, blocking = false) {
     if (!document.body) { document.addEventListener('DOMContentLoaded', () => display(text, retry, blocking), { once: true }); return }
+    // Stage notices can arrive repeatedly while saving. Keep the skeleton and
+    // spinner mounted so their animation does not jump back to its first frame.
+    if (text && blocking && !retry && overlay?.dataset.dshUiLoading === 'true') {
+      loadingLabel.textContent = text
+      return
+    }
     const previous = overlay
     previous?.remove()
+    loadingLabel = undefined
     if (!text) {
       overlay = undefined
       if (previous) window.__DSH_DESKTOP_BOOT__?.contentReady()
@@ -102,12 +109,27 @@
     overlay = document.createElement('div')
     overlay.dataset.dshUiStatus = 'true'
     overlay.setAttribute('role', retry ? 'alert' : 'status')
-    overlay.style.cssText = `position:fixed;z-index:2147483000;${blocking ? 'inset:44px 0 0;display:grid;place-content:center;' : 'right:20px;bottom:calc(20px + var(--dsh-terminal-dock-height, 0px));max-width:440px;'}padding:24px;background:var(--dsw-alias-bg-base,var(--dsh-desktop-page-bg,var(--dsh-desktop-titlebar-bg,#f9f9fb)));color:var(--dsw-alias-label-primary,var(--dsh-desktop-titlebar-fg,#202124));font:14px/1.7 system-ui;border:1px solid var(--dsw-alias-border-l2,var(--dsh-desktop-titlebar-border,#8884));border-radius:12px;box-sizing:border-box;`
+    overlay.setAttribute('aria-live', retry ? 'assertive' : 'polite')
+    overlay.style.cssText = `position:fixed;z-index:2147483000;${blocking ? 'inset:44px 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;' : 'right:20px;bottom:calc(20px + var(--dsh-terminal-dock-height, 0px));max-width:440px;'}padding:24px;background:var(--dsw-alias-bg-base,var(--dsh-desktop-page-bg,var(--dsh-desktop-titlebar-bg,#f9f9fb)));color:var(--dsw-alias-label-primary,var(--dsh-desktop-titlebar-fg,#202124));font:14px/1.7 system-ui;border:1px solid var(--dsw-alias-border-l2,var(--dsh-desktop-titlebar-border,#8884));border-radius:12px;box-sizing:border-box;`
+    let content = overlay
     if (blocking && !retry) {
+      overlay.dataset.dshUiLoading = 'true'
+      overlay.className = 'dshBoot__loading'
+      overlay.style.border = '0'
+      overlay.style.borderRadius = '0'
+      const skeleton = window.__DSH_DESKTOP_BOOT__?.skeletonVisual?.()
+      if (skeleton) overlay.append(skeleton)
+      content = document.createElement('div'); content.className = 'dshBoot__loadingContent'; overlay.append(content)
       const visual = window.__DSH_DESKTOP_BOOT__?.progressVisual()
-      if (visual) overlay.append(visual)
+      if (visual) content.append(visual)
     }
-    const label = document.createElement('div'); label.textContent = text; overlay.append(label)
+    const label = document.createElement('div'); label.textContent = text
+    if (blocking && !retry) { label.className = 'dshBoot__loadingLabel'; loadingLabel = label }
+    content.append(label)
+    if (blocking && !retry) {
+      const hint = document.createElement('div'); hint.className = 'dshBoot__loadingHint'
+      hint.textContent = t('请稍候，完成后将自动恢复界面。'); content.append(hint)
+    }
     if (retry) {
       const button = document.createElement('button'); button.textContent = t('重试恢复'); button.dataset.dshUiRetry = 'true'
       button.style.cssText = 'margin-top:12px;padding:8px 16px;cursor:pointer;'
@@ -127,7 +149,7 @@
     if (blocking) window.__DSH_DESKTOP_BOOT__?.contentReady()
   }
   function blockInput(event) {
-    if (!frozen) return
+    if (!frozen && !window.__DSH_DESKTOP_BOOT__?.isReconnecting?.()) return
     if (event.target?.closest?.('[data-dsh-ui-retry], .dshTb__control, .dshBoot__control')) return
     event.preventDefault(); event.stopImmediatePropagation()
   }

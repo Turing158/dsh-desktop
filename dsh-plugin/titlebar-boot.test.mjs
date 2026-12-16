@@ -330,10 +330,14 @@ function createDocument(options = {}) {
  */
 function createSandbox(document, options = {}) {
   const invoked = []
+  const listeners = new Map()
 
   const sandbox = {
     document,
     console,
+    addEventListener(type, listener) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(listener) },
+    dispatchEvent(event) { for (const listener of listeners.get(event.type) || []) listener(event) },
+    Event: class { constructor(type) { this.type = type } },
     CSS: { supports: (_property, value) => /^rgb\(/.test(value) },
     // Timers are recorded rather than run, so a test drives the host-detection
     // ladder explicitly with `drainTimers` instead of racing a clock.
@@ -415,6 +419,33 @@ function runBoot(document, options = {}) {
 async function settle() {
   for (let tick = 0; tick < 8; tick += 1) await Promise.resolve()
 }
+
+test('native update progress covers a disconnected page without UI capture and releases every terminal outcome', () => {
+  const { document } = createDocument()
+  const sandbox = runBoot(document)
+  document.documentElement.setAttribute(READY_ATTRIBUTE, '')
+  document.dispatchEvent({ type: READY_EVENT })
+  const progress = step => sandbox.dispatchEvent(new sandbox.CustomEvent('dsh-update-progress', { detail: { step } }))
+  const loading = () => document.getElementById(HOST_ID + '-loading')
+  progress('verifying')
+  assert.equal(loading(), null, 'candidate verification leaves the UI usable')
+  for (const outcome of ['failed', 'cancelled', 'complete']) {
+    progress('saving-sessions')
+    const overlay = loading(), skeleton = overlay.querySelector('.dshBoot__skeleton')
+    assert.equal(sandbox.__DSH_DESKTOP_BOOT__.isReconnecting(), true)
+    assert.equal(overlay.querySelector('.dshBoot__loadingLabel').textContent, '重新连接中')
+    assert.equal(skeleton.getAttribute('aria-hidden'), 'true')
+    progress('starting')
+    assert.equal(loading(), overlay, 'stage changes retain the existing overlay')
+    assert.equal(overlay.querySelector('.dshBoot__skeleton'), skeleton, 'animation is not restarted')
+    assert.equal(overlay.querySelector('.dshBoot__loadingHint').textContent, '正在启动新版…')
+    progress('rolling-back'); progress('rolled-back')
+    assert.equal(loading(), overlay, 'rollback still needs to restart and reconnect the old backend')
+    progress(outcome)
+    assert.equal(loading(), null, outcome + ' removes the blocking layer')
+    assert.equal(sandbox.__DSH_DESKTOP_BOOT__.isReconnecting(), false)
+  }
+})
 
 for (const dark of [false, true]) {
   test(`update chrome retains the previous ${dark ? 'dark' : 'light'} palette through installation and slow DSH loading`, async () => {

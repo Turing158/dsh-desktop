@@ -16,6 +16,8 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true })
 try {
   for (const dark of [true, false]) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 840 }, reducedMotion: 'reduce' })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
     await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>body{margin:0;background:${dark ? '#111' : '#f9fafb'}}</style></head><body ${dark ? 'data-ds-dark-theme' : ''}></body></html>` }))
     await page.goto('http://localhost')
     await page.evaluate(() => {
@@ -102,6 +104,87 @@ try {
     probeStatus = 404
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await connectionBanner.waitFor({ state: 'detached' })
+    // The current update flow does not capture UI state. Its native progress
+    // events must cover the old, disconnected document before navigation.
+    await page.evaluate(() => {
+      window.nativeProgress = step => window.dispatchEvent(new CustomEvent('dsh-update-progress', { detail: { step } }))
+      const draft = document.createElement('textarea'); draft.id = 'reconnection-draft'; draft.value = 'saved draft'
+      draft.style.cssText = 'position:fixed;top:60px;left:20px;'
+      document.body.append(draft); draft.focus()
+      window.nativeProgress('verifying')
+    })
+    assert.equal(await loading.count(), 0, 'candidate checks leave the current page usable')
+    await page.evaluate(() => window.nativeProgress('saving-sessions'))
+    assert.ok(await loading.isVisible(), 'native shutdown paints feedback without a UI snapshot')
+    assert.equal(await loading.locator('.dshBoot__loadingLabel').innerText(), '重新连接中')
+    assert.equal(await loading.locator('.dshBoot__skeleton').getAttribute('aria-hidden'), 'true')
+    assert.equal(await page.evaluate(() => window.__DSH_UI_STATE__.isConnectionSuspended()), true)
+    await page.keyboard.type('unexpected input')
+    assert.equal(await page.locator('#reconnection-draft').inputValue(), 'saved draft', 'reconnection blocks edits on the retired backend')
+    assert.equal(await page.evaluate(() => {
+      const control = document.createElement('button'); control.className = 'dshTb__control'
+      document.body.append(control)
+      const allowed = control.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      control.remove(); return allowed
+    }), true, 'native window controls remain available')
+    const nativeProbes = probes
+    await page.evaluate(() => {
+      window.nativeSkeleton = document.querySelector('.dshBoot__skeleton')
+      window.nativeSpinner = document.querySelector('.dshBoot__spinner')
+      window.nativeProgress('checkpointing')
+      window.nativeProgress('starting')
+      document.dispatchEvent(new Event('dsh-desktop:titlebar-ready'))
+      window.dispatchEvent(new Event('online'))
+      window.__DSH_CONNECTION_NOTE__.evaluate('unreachable')
+    })
+    assert.ok(await loading.isVisible(), 'title-bar handoff cannot end native reconnection')
+    assert.equal(await loading.locator('.dshBoot__loadingHint').innerText(), '正在启动新版…')
+    assert.equal(await page.evaluate(() => window.nativeSkeleton === document.querySelector('.dshBoot__skeleton')
+      && window.nativeSpinner === document.querySelector('.dshBoot__spinner')), true, 'progress updates preserve animation nodes')
+    assert.equal(probes, nativeProbes, 'native update downtime suspends failure probes')
+    assert.equal(await connectionBanner.count(), 0)
+    const motion = () => loading.locator('.dshBoot__skeleton').evaluate(node => getComputedStyle(node).animationName)
+    assert.equal(await motion(), 'none', 'system reduced motion keeps placeholders still')
+    await page.evaluate(() => document.documentElement.setAttribute('data-dsh-desktop-animation', 'on'))
+    assert.equal(await motion(), 'dsh-boot-breathe')
+    const opacity = () => loading.locator('.dshBoot__skeleton').evaluate(node => getComputedStyle(node).opacity)
+    const opacityBefore = await opacity()
+    await page.waitForTimeout(150)
+    assert.notEqual(await opacity(), opacityBefore, 'enabled skeletons breathe')
+    await page.screenshot({ path: join(root, `reconnecting-${dark ? 'dark' : 'light'}.png`) })
+    await page.evaluate(() => document.documentElement.setAttribute('data-dsh-desktop-animation', 'off'))
+    assert.equal(await motion(), 'none', 'explicit animation off stops decorative motion')
+    await page.setViewportSize({ width: 375, height: 600 })
+    assert.equal(await loading.locator('.dshBoot__skeletonSidebar').isVisible(), false, 'narrow windows reserve space for the status')
+    const card = await loading.locator('.dshBoot__loadingContent').boundingBox()
+    assert.ok(card.x >= 0 && card.x + card.width <= 375 && card.y >= 44 && card.y + card.height <= 600)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await page.screenshot({ path: join(root, `reconnecting-narrow-${dark ? 'dark' : 'light'}.png`) })
+    await page.evaluate(() => { window.nativeProgress('rolling-back'); window.nativeProgress('rolled-back') })
+    assert.ok(await loading.isVisible(), 'rollback retains placeholders until the restored backend reconnects')
+    for (const end of ['failed', 'cancelled', 'complete']) {
+      await page.evaluate(step => { window.nativeProgress('starting'); window.nativeProgress(step) }, end)
+      assert.equal(await loading.count(), 0, end + ' releases the old page')
+      assert.equal(await page.evaluate(() => window.__DSH_UI_STATE__.isConnectionSuspended()), false)
+    }
+    await page.keyboard.type(' resumed')
+    assert.equal(await page.locator('#reconnection-draft').inputValue(), 'saved draft resumed', 'input resumes when reconnection ends')
+    await page.setViewportSize({ width: 1280, height: 840 })
+    // Generic settings restarts and restoration share the same placeholders.
+    await page.evaluate(async () => {
+      await window.__DSH_UI_STATE__.prepareRemoteApply('0.2.0', '正在保存界面并重启 DSH…')
+      window.restoreSkeleton = document.querySelector('.dshBoot__skeleton')
+      window.restoreSpinner = document.querySelector('.dshBoot__spinner')
+      window.__DSH_UI_STATE__.setRemoteApplyNotice('正在恢复界面…')
+    })
+    assert.equal(await page.evaluate(() => window.restoreSkeleton === document.querySelector('.dshBoot__skeleton')
+      && window.restoreSpinner === document.querySelector('.dshBoot__spinner')), true, 'restore stage notices keep animations continuous')
+    await page.evaluate(() => window.__DSH_UI_STATE__.configure({ identity: { windowGeneration: 1, operationId: 1 }, phase: 'restore-failed', error: 'snapshot-restore-timeout' }))
+    assert.equal(await page.locator('[data-dsh-ui-status]').getAttribute('role'), 'alert')
+    assert.ok(await page.locator('[data-dsh-ui-retry]').isVisible(), 'failure retains an actionable retry')
+    assert.equal(await page.locator('.dshBoot__skeleton').count(), 0, 'failure stops skeleton animation')
+    await page.evaluate(() => window.__DSH_UI_STATE__.configure({ identity: { windowGeneration: 1, operationId: 1 }, phase: 'active' }))
+    assert.deepEqual(errors, [], 'no runtime errors through reconnection and restoration')
     // The local installation page uses the same captured content and text colors.
     const local = await browser.newPage({ viewport: { width: 1280, height: 840 } })
     const localCss = await readFile('src-tauri/ui/style.css', 'utf8')
@@ -119,6 +202,6 @@ try {
     await local.close()
     await page.close()
   }
-  console.log('PASS: light/dark update progress stays visible and animated without connection banners; real failure detection resumes afterward')
+  console.log('PASS: light/dark native reconnection and restoration use stable skeletons, respect motion settings, fit narrow windows, and release on completion or failure')
   console.log('Screenshots: ' + root)
 } finally { await browser.close() }

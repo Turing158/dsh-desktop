@@ -149,6 +149,7 @@
 
   var contentReady = false
   var restoring = false
+  var reconnecting = false
 
   function finishLoading() {
     contentReady = true
@@ -158,23 +159,46 @@
 
   // These styles also serve the saving/restoring overlay after the boot bar
   // retires. They stay in this document; the progress elements do not.
-  function progressVisual() {
+  function ensureProgressStyle() {
     var id = HOST_ID + '-progress-style'
     if (!document.getElementById(id)) {
       var style = h('style', { id: id, text: PROGRESS_CSS })
       ;(document.head || document.documentElement).appendChild(style)
     }
+  }
+
+  function progressVisual() {
+    ensureProgressStyle()
     return h('div', { class: CLS('progress'), 'aria-hidden': 'true' }, [
       h('span', { class: CLS('spinner') }), logo(),
+    ])
+  }
+
+  function skeletonVisual() {
+    ensureProgressStyle()
+    function line(kind) { return h('span', { class: CLS('skeletonLine') + (kind ? ' ' + CLS('skeletonLine--' + kind) : '') }) }
+    return h('div', { class: CLS('skeleton'), 'aria-hidden': 'true' }, [
+      h('div', { class: CLS('skeletonSidebar') }, [line('heading'), line(), line('short'), line(), line('short'), line(), line()]),
+      h('div', { class: CLS('skeletonMain') }, [
+        h('div', { class: CLS('skeletonHeader') }, [line('heading')]),
+        h('div', { class: CLS('skeletonMessages') }, [
+          h('div', { class: CLS('skeletonMessage') }, [line('short'), line(), line(), line('short')]),
+          h('div', { class: CLS('skeletonMessage') + ' ' + CLS('skeletonMessage--reply') }, [line(), line('short')]),
+        ]),
+        h('div', { class: CLS('skeletonComposer') }, [line('short'), line()]),
+      ]),
     ])
   }
 
   function showLoading() {
     if (contentReady || document.getElementById(HOST_ID + '-loading')) return
     appendToPage(h('div', { id: HOST_ID + '-loading', class: CLS('loading'), role: 'status', 'aria-live': 'polite' }, [
-      progressVisual(),
-      h('div', { class: CLS('loadingLabel'), text: t('正在载入界面…') }),
-      h('div', { class: CLS('loadingHint'), text: t('请稍候，完成后将自动恢复界面。') }),
+      skeletonVisual(),
+      h('div', { class: CLS('loadingContent') }, [
+        progressVisual(),
+        h('div', { class: CLS('loadingLabel'), text: t('正在载入界面…') }),
+        h('div', { class: CLS('loadingHint'), text: t('请稍候，完成后将自动恢复界面。') }),
+      ]),
     ]))
   }
 
@@ -182,7 +206,33 @@
     capturePalette: capturePalette,
     contentReady: finishLoading,
     progressVisual: progressVisual,
+    skeletonVisual: skeletonVisual,
+    isReconnecting: function () { return reconnecting },
     markRestoring: function () { restoring = true },
+  }
+
+  // Native updates keep this document alive while stopping its backend. Paint
+  // before the socket disconnects, and retain the same nodes between stages.
+  function receiveUpdateProgress(event) {
+    var step = event.detail?.step
+    var labels = {
+      'saving-sessions': '正在保存会话并停止旧版…', checkpointing: '正在备份更新前的数据…',
+      starting: '正在启动新版…', committing: '正在确认更新结果…',
+      'rolling-back': '新版启动未完成，正在恢复旧版和数据…',
+      'rolled-back': '更新未完成，已恢复旧版和数据。',
+    }
+    if (labels[step]) {
+      reconnecting = true
+      contentReady = false
+      showLoading()
+      var loading = document.getElementById(HOST_ID + '-loading')
+      loading.querySelector('.' + CLS('loadingLabel')).textContent = t('重新连接中')
+      loading.querySelector('.' + CLS('loadingHint')).textContent = t(labels[step])
+    } else if (reconnecting && ['complete', 'failed', 'cancelled'].indexOf(step) !== -1) {
+      reconnecting = false
+      finishLoading()
+    } else return
+    document.dispatchEvent(new Event('dsh-desktop:ui-state'))
   }
 
   function applyBootContext(context) {
@@ -216,7 +266,7 @@
     // Context enriches an already visible animation; a delayed/failed IPC must
     // never decide whether there is any content in the window.
     var label = document.querySelector('.' + CLS('loadingLabel'))
-    if (label) label.textContent = context.updating ? t('正在更新 dsh…') : context.restoring ? t('正在恢复界面…') : t('正在载入界面…')
+    if (label && !reconnecting) label.textContent = context.updating ? t('正在更新 dsh…') : context.restoring ? t('正在恢复界面…') : t('正在载入界面…')
   }
 
   function loadBootContext(attempt) {
@@ -275,6 +325,25 @@
     '.' + CLS('spinner') + '{position:absolute;inset:0;box-sizing:border-box;border:2px solid color-mix(in srgb,currentColor 14%,transparent);border-top-color:currentColor;border-radius:50%;animation:dsh-boot-spin 1.4s linear infinite;}',
     '.' + CLS('loadingLabel') + '{font-size:16px;font-weight:600;text-align:center;}',
     '.' + CLS('loadingHint') + '{font-size:13px;color:var(--dsw-alias-label-secondary,var(--dsh-desktop-page-muted,color-mix(in srgb,currentColor 65%,transparent)));text-align:center;}',
+    '.' + CLS('loading') + '{overflow:hidden;padding:24px;box-sizing:border-box;}',
+    '.' + CLS('loadingContent') + '{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:12px;box-sizing:border-box;width:min(420px,100%);padding:32px;margin-left:clamp(180px,22vw,260px);border:1px solid color-mix(in srgb,currentColor 9%,transparent);border-radius:20px;background:var(--dsw-alias-bg-base,var(--dsh-desktop-page-bg,var(--dsh-desktop-titlebar-bg,#f9fafb)));box-shadow:0 12px 48px rgb(0 0 0 / 5%);animation:dsh-boot-appear 200ms ease-out;}',
+    'body[data-ds-dark-theme] .' + CLS('loadingContent') + '{background:var(--dsw-alias-bg-base,var(--dsh-desktop-page-bg,var(--dsh-desktop-titlebar-bg,#1b1b1c)));}',
+    '.' + CLS('skeleton') + '{position:absolute;inset:24px;display:grid;grid-template-columns:clamp(180px,22vw,260px) minmax(0,1fr);gap:32px;pointer-events:none;animation:dsh-boot-breathe 2s ease-in-out infinite;}',
+    '.' + CLS('skeletonLine') + '{display:block;flex:none;width:100%;height:12px;border-radius:6px;background:currentColor;opacity:.08;}',
+    '.' + CLS('skeletonLine--short') + '{width:62%;}',
+    '.' + CLS('skeletonLine--heading') + '{width:46%;height:16px;margin-bottom:20px;}',
+    '.' + CLS('skeletonSidebar') + '{display:flex;flex-direction:column;gap:24px;padding:24px 28px 24px 12px;border-right:1px solid color-mix(in srgb,currentColor 7%,transparent);}',
+    '.' + CLS('skeletonMain') + '{display:flex;flex-direction:column;gap:28px;min-width:0;padding:24px 12px;}',
+    '.' + CLS('skeletonHeader') + '{border-bottom:1px solid color-mix(in srgb,currentColor 7%,transparent);}',
+    '.' + CLS('skeletonMessages') + '{display:flex;flex:1;flex-direction:column;gap:36px;width:min(100%,720px);margin:8px auto;overflow:hidden;}',
+    '.' + CLS('skeletonMessage') + '{display:flex;flex-direction:column;gap:16px;width:72%;}',
+    '.' + CLS('skeletonMessage--reply') + '{align-self:flex-end;width:46%;}',
+    '.' + CLS('skeletonComposer') + '{display:flex;flex-direction:column;gap:20px;box-sizing:border-box;width:min(100%,720px);min-height:112px;margin:0 auto;padding:24px;border:1px solid color-mix(in srgb,currentColor 9%,transparent);border-radius:16px;}',
+    '@keyframes dsh-boot-breathe{0%,100%{opacity:.55}50%{opacity:1}}',
+    '@keyframes dsh-boot-appear{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+    '@media(max-width:640px){.' + CLS('skeleton') + '{inset:16px;grid-template-columns:minmax(0,1fr);}.' + CLS('skeletonSidebar') + '{display:none;}.' + CLS('loadingContent') + '{margin-left:0;padding:24px;}}',
+    'html[data-dsh-desktop-animation="off"] .' + CLS('skeleton') + ',html[data-dsh-desktop-animation="off"] .' + CLS('loadingContent') + '{animation:none;}',
+    '@media(prefers-reduced-motion:reduce){html:not([data-dsh-desktop-animation="on"]) .' + CLS('skeleton') + ',html:not([data-dsh-desktop-animation="on"]) .' + CLS('loadingContent') + '{animation:none;}}',
     '@keyframes dsh-boot-spin{to{transform:rotate(360deg)}}',
   ].join('')
 
@@ -973,7 +1042,7 @@
     if (bar && bar.parentNode) bar.parentNode.removeChild(bar)
     // The title bar can mount before drafts and attachments have restored.
     // The state bridge hands off this animation once its own status is visible.
-    if (!restoring) finishLoading()
+    if (!restoring && !reconnecting) finishLoading()
     var style = document.getElementById(HOST_ID + '-style')
     if (style && style.parentNode) style.parentNode.removeChild(style)
     document.removeEventListener(READY_EVENT, retire)
@@ -1025,6 +1094,7 @@
   }
 
   if (!isOwnTopLevelDocument()) return
+  window.addEventListener('dsh-update-progress', receiveUpdateProgress)
 
   /**
    * Whether the real title bar has already taken over.
