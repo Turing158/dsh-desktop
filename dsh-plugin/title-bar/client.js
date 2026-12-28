@@ -123,6 +123,7 @@ var React = require('react')
     /** Icons taken from the app, so the bar matches its visual language. */
     var IconArchive = iconOrMissing('IconArchiveOutline20', 'IconArchiveOutlineRegular')
     var IconBranch = iconOrMissing('IconBranchOutline16', 'IconBranchOutlineRegular')
+    var IconChevronDown = iconOf('IconChevronDownOutline12', 'IconChevronDownOutlineRegular')
     var IconCopy = iconOrMissing('IconCopyOutline16', 'IconCopyOutlineRegular')
     var IconDownload = iconOrMissing('IconDownloadOutline16', 'IconDownloadOutlineRegular')
     var IconEdit = iconOrMissing('IconEditOutline16', 'IconEditOutlineRegular')
@@ -1468,6 +1469,31 @@ var React = require('react')
         progress?.bytesPerSecond ? h('span', null, desktopSize(progress.bytesPerSecond) + '/s') : null)
     }
 
+    function DownloadSourceSelector({ sources, value, disabled, onChange }) {
+      const [open, setOpen] = React.useState(false)
+      const trigger = React.useRef(null)
+      const items = [{ id: 'auto', label: t('自动测速') }, ...sources.map(name => ({ id: name, label: name }))]
+      function dismiss() {
+        setOpen(false)
+        trigger.current?.focus({ preventScroll: true })
+      }
+      return h(Menu, {
+        open, onClose: dismiss, items, selectedId: value || 'auto', portal: true, align: 'start', autoFocus: true,
+        onSelect: id => { dismiss(); onChange(id === 'auto' ? null : id) },
+        anchor: h('button', {
+          ref: trigger, type: 'button', className: 'dshTb__sourceSelect', disabled,
+          'aria-label': t('下载源'), 'aria-description': value || items[0].label, 'aria-haspopup': 'menu', 'aria-expanded': open,
+          onClick: () => setOpen(!open),
+          onKeyDown: event => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setOpen(true)
+            }
+          },
+        }, value || items[0].label, IconChevronDown && h(IconChevronDown, { 'aria-hidden': true })),
+      })
+    }
+
     function DesktopUpdatePanel(props) {
       var update = props.update
       var result = update.result
@@ -1499,10 +1525,8 @@ var React = require('react')
           download ? h(React.Fragment, null, h('dt', null, t('下载源')),
             h('dd', null, result.readySource || update.busy === 'download'
               ? source || t('自动测速')
-              : h('select', { 'aria-label': t('下载源'), className: 'dshTb__sourceSelect', value: update.source || '',
-                  disabled: Boolean(update.busy), onChange: function (event) { props.onSource(event.target.value) } },
-                h('option', { value: '' }, t('自动测速')),
-                download.sources.map(function (name) { return h('option', { key: name, value: name }, name) })))) : null,
+              : h(DownloadSourceSelector, { sources: download.sources, value: update.source,
+                  disabled: Boolean(update.busy), onChange: props.onSource }))) : null,
         ),
         download ? h(DesktopDownload, { update: update })
           : release?.updateAvailable && !update.busy ? h('p', { className: 'dshTb__aboutText' }, t('此版本暂无适配当前应用且可校验的更新包。')) : null,
