@@ -22,7 +22,7 @@
   bootStyle.textContent = 'html[data-dsh-remote-theme="light"] body{background-color:#fff!important;--dsh-boot-bg:#fff}html[data-dsh-remote-theme="dark"] body{background-color:#151517!important;--dsh-boot-bg:#151517}'
   document.head.append(bootStyle)
   function boot() {
-    if (presented) return
+    if (presented || document.documentElement.getAttribute?.('data-dsh-ui') === 'vanilla') return
     const dark = preference === 'dark' || (preference === 'system' && media?.matches)
     document.documentElement.setAttribute('data-dsh-remote-theme', dark ? 'dark' : 'light')
     document.documentElement.setAttribute('data-ds-theme-source', preference)

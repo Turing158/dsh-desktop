@@ -2378,14 +2378,14 @@
         key: ID + "/file",
         inject: (sessionId) => ({ sessionId })
       }, (props) => h(FileView, { ctx, tab: props.useTabInfo().tab, sessionId: props.sessionId, states })));
-      let offType, offFileType, mode, enabled, syncing = false;
+      const sidebar = ctx.sidebarRight;
+      let offType, offFileType, enabled, syncing = false, disposed = false;
       const closeDisabledTabs = () => {
-        const state = preferences.getSnapshot();
-        if (!state.ready || state.enabled || syncing) return;
+        if (enabled !== false || syncing) return;
         syncing = true;
         try {
-          for (const tab of ctx.sidebarRight.openTabs.getSnapshot()) {
-            if (tab.kind === KIND || tab.kind === FILE_KIND) ctx.sidebarRight.closeIn(tab.sessionId, tab.tabId);
+          for (const tab of sidebar.openTabs.getSnapshot()) {
+            if (tab.kind === KIND || tab.kind === FILE_KIND) sidebar.closeIn(tab.sessionId, tab.tabId);
           }
         } finally {
           syncing = false;
@@ -2393,12 +2393,8 @@
       };
       const sync = () => {
         const state = preferences.getSnapshot();
-        if (!state.ready) return;
-        const next = document.documentElement.getAttribute("data-dsh-ui") !== "vanilla";
-        const active = state.enabled;
-        if (next === mode && active === enabled) return;
-        mode = next;
-        enabled = active;
+        if (disposed || !state.ready || state.enabled === enabled) return;
+        enabled = state.enabled;
         offType?.();
         offFileType?.();
         offType = null;
@@ -2418,38 +2414,41 @@
           patterns: [PREFIX2 + "**"],
           canOpen: (address) => address.startsWith(PREFIX2),
           title: () => t("\u66F4\u6539"),
-          ...mode ? { guide: [{ order: 30, title: () => t("\u66F4\u6539"), description: () => t("\u67E5\u770B\u6587\u4EF6\u4FEE\u6539\u524D\u540E\u7684\u5DEE\u5F02"), icon: (props) => h(ChangesIcon, { size: props.size || 22 }) }] } : {}
+          guide: [{ order: 30, title: () => t("\u66F4\u6539"), description: () => t("\u67E5\u770B\u6587\u4EF6\u4FEE\u6539\u524D\u540E\u7684\u5DEE\u5F02"), icon: (props) => h(ChangesIcon, { size: props.size || 22 }) }]
         });
       };
       const offPreferences = preferences.subscribe(sync);
       const offTabs = ctx.sidebarRight.openTabs.subscribe(closeDisabledTabs);
       sync();
-      document.addEventListener("dsh-desktop:ui-mode", sync);
-      const observer = new MutationObserver(sync);
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-dsh-ui"] });
       const provider = createStateProvider(ctx, states);
       const offState = window.__DSH_UI_STATE__?.registerProvider("desktop-changes", provider);
       return async () => {
+        disposed = true;
         offPreferences();
         offTabs();
-        offSettings();
-        await Promise.all(settingsFibers.map((fiber) => fiber.dispose()));
-        preferences.dispose();
-        style.remove();
-        offCapability();
-        observer.disconnect();
-        document.removeEventListener("dsh-desktop:ui-mode", sync);
+        if (document.documentElement.getAttribute("data-dsh-ui") === "vanilla") {
+          enabled = false;
+          closeDisabledTabs();
+        }
         offType?.();
         offFileType?.();
+        offSettings();
         offFileBody();
         offBody();
         offState?.();
         states.clear();
+        preferences.dispose();
+        style.remove();
+        offCapability();
+        await Promise.all(settingsFibers.map((fiber) => fiber.dispose()));
       };
     }
     return { inject: ["slots", "sidebarRightTabs", "sidebarRight", "sessions", "remote", "remote.session"], async apply(ctx) {
       const offRemote = await ctx.remote.$mount(contribution);
-      const fiber = ctx.inject(["remote.desktopChanges"], installUI);
+      const fiber = ctx.inject(["remote.desktopChanges"], (child) => {
+        const mode = window.__DSH_UI_MODE__;
+        return mode ? mode.mount(child, ["remote.desktopChanges"], installUI) : installUI(child);
+      });
       return async () => {
         await fiber.dispose();
         await offRemote();

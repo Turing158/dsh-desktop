@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-desktop-update"
-description = "Read the desktop GitHub release and open its release page. Granted only to the current backend origin, with native caller and URL validation."
-commands.allow = ["check_desktop_update", "open_desktop_release"]
+description = "Check desktop releases, download and install a verified package or open this repository's release page. Restricted to the current backend origin."
+commands.allow = ["check_desktop_update", "download_desktop_update", "cancel_desktop_update", "install_desktop_update", "open_desktop_release"]

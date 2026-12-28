@@ -3,6 +3,7 @@
  */
 import { networkInterfaces } from 'node:os'
 import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
 import { isIPv4 } from 'node:net'
 import { runtimeImport } from './runtime-import.mjs'
 import { paintableBootInjections } from './title-bar/index.js'
@@ -34,7 +35,15 @@ export default class DesktopWebServer extends WebServer {
   collectIndexInjections(...args) {
     // Newer DSH versions carry the authenticated peer through index rendering.
     // Preserve that context while keeping compatibility with older signatures.
-    return paintableBootInjections(super.collectIndexInjections(...args))
+    const rows = paintableBootInjections(super.collectIndexInjections(...args))
+    if (!rows.length) return rows
+    // The loader queue and our first-paint preference are both in head by
+    // now, regardless of which host plugin registered its injections first.
+    const mode = readFileSync(new URL('./ui-overlay/ui-mode.js', import.meta.url), 'utf8')
+    return [...rows.flatMap(row => row.desktopStyle ? [row, {
+      kind: 'script', placement: 'head',
+      text: `(window.__DSH_UI_STYLES__ ??= []).push([document.currentScript.previousElementSibling,${JSON.stringify(row.desktopStyle)}])`,
+    }] : [row]), { kind: 'script', placement: 'head', text: mode.replace(/<\/script/gi, '<\\/script') }]
   }
 
   async [Service.init]() {

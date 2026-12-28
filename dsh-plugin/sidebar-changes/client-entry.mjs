@@ -310,51 +310,55 @@ window.__ModuleLoader__.load({ id: ID, factory(require) {
     const offFileBody = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: ID + '/file', inject: sessionId => ({ sessionId }),
     }, props => h(FileView, { ctx, tab: props.useTabInfo().tab, sessionId: props.sessionId, states })))
-    let offType, offFileType, mode, enabled, syncing = false
+    const sidebar = ctx.sidebarRight
+    let offType, offFileType, enabled, syncing = false, disposed = false
     const closeDisabledTabs = () => {
-      const state = preferences.getSnapshot()
-      if (!state.ready || state.enabled || syncing) return
+      if (enabled !== false || syncing) return
       syncing = true
       try {
         // These are read-only previews. Close their UI records without changing
         // files, session recording, or any of Forge's own tabs.
-        for (const tab of ctx.sidebarRight.openTabs.getSnapshot()) {
-          if (tab.kind === KIND || tab.kind === FILE_KIND) ctx.sidebarRight.closeIn(tab.sessionId, tab.tabId)
+        for (const tab of sidebar.openTabs.getSnapshot()) {
+          if (tab.kind === KIND || tab.kind === FILE_KIND) sidebar.closeIn(tab.sessionId, tab.tabId)
         }
       } finally { syncing = false }
     }
     const sync = () => {
       const state = preferences.getSnapshot()
       // Wait for persisted intent before withdrawing any restored previews.
-      if (!state.ready) return
-      const next = document.documentElement.getAttribute('data-dsh-ui') !== 'vanilla'
-      const active = state.enabled
-      if (next === mode && active === enabled) return
-      mode = next; enabled = active; offType?.(); offFileType?.(); offType = null; offFileType = null
+      if (disposed || !state.ready || state.enabled === enabled) return
+      enabled = state.enabled
+      offType?.(); offFileType?.(); offType = null; offFileType = null
       closeDisabledTabs()
       if (!enabled) return
       offFileType = ctx.sidebarRightTabs.register({ id: ID + '/file', kind: FILE_KIND, patterns: [FILE_PREFIX + '**'],
         canOpen: address => Boolean(parseChangeAddress(address)), title: changeTitle })
       offType = ctx.sidebarRightTabs.register({ id: ID, kind: KIND, patterns: [PREFIX + '**'], canOpen: address => address.startsWith(PREFIX), title: () => t('更改'),
-        ...(mode ? { guide: [{ order: 30, title: () => t('更改'), description: () => t('查看文件修改前后的差异'), icon: props => h(ChangesIcon, { size: props.size || 22 }) }] } : {}) })
+        guide: [{ order: 30, title: () => t('更改'), description: () => t('查看文件修改前后的差异'), icon: props => h(ChangesIcon, { size: props.size || 22 }) }] })
     }
     const offPreferences = preferences.subscribe(sync)
     const offTabs = ctx.sidebarRight.openTabs.subscribe(closeDisabledTabs)
-    sync(); document.addEventListener('dsh-desktop:ui-mode', sync)
-    const observer = new MutationObserver(sync); observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dsh-ui'] })
+    sync()
     const provider = createStateProvider(ctx, states)
     const offState = window.__DSH_UI_STATE__?.registerProvider('desktop-changes', provider)
     return async () => {
-      offPreferences(); offTabs(); offSettings()
+      disposed = true
+      offPreferences(); offTabs()
+      if (document.documentElement.getAttribute('data-dsh-ui') === 'vanilla') {
+        enabled = false
+        closeDisabledTabs()
+      }
+      offType?.(); offFileType?.(); offSettings(); offFileBody(); offBody(); offState?.(); states.clear()
+      preferences.dispose(); style.remove(); offCapability()
       await Promise.all(settingsFibers.map(fiber => fiber.dispose()))
-      preferences.dispose(); style.remove(); offCapability(); observer.disconnect()
-      document.removeEventListener('dsh-desktop:ui-mode', sync)
-      offType?.(); offFileType?.(); offFileBody(); offBody(); offState?.(); states.clear()
     }
   }
   return { inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'sessions', 'remote', 'remote.session'], async apply(ctx) {
     const offRemote = await ctx.remote.$mount(contribution)
-    const fiber = ctx.inject(['remote.desktopChanges'], installUI)
+    const fiber = ctx.inject(['remote.desktopChanges'], child => {
+      const mode = window.__DSH_UI_MODE__
+      return mode ? mode.mount(child, ['remote.desktopChanges'], installUI) : installUI(child)
+    })
     return async () => { await fiber.dispose(); await offRemote() }
   } }
 } })

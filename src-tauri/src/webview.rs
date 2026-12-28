@@ -1,4 +1,4 @@
-//! Ordinary close-to-tray visibility only. UI destruction/restoration belongs
+//! Visibility and background memory targets. UI destruction/restoration belongs
 //! to minimal.rs; a missing window is expected and is a safe no-op here.
 
 use tauri::{AppHandle, Manager};
@@ -49,7 +49,10 @@ pub fn sync(app: &AppHandle) {
     let Some(webview) = main_webview(app) else {
         return;
     };
-    let want = should_show(window.is_visible().unwrap_or(false), minimal);
+    let want = should_show(
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false),
+        minimal,
+    );
     // Both directions are safe to issue unconditionally — the failure mode this
     // guards against is a webview left in the wrong state, and a redundant
     // `show`/`hide` costs one WebView2 call.
@@ -57,7 +60,42 @@ pub fn sync(app: &AppHandle) {
     if let Err(error) = result {
         crate::debug_log(&format!("[webview] sync({want}) failed: {error}"));
     }
+    memory_target(&window, want);
 }
+
+/// LOW lets Chromium reclaim caches and working memory while keeping scripts,
+/// WebSockets, drafts and terminals alive. Older runtimes lack this interface;
+/// keep their existing visibility behavior. Never suspend an active connection.
+#[cfg(windows)]
+fn memory_target(window: &tauri::WebviewWindow, visible: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    let result = window.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else { return };
+        let level = if visible {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        };
+        // Avoid repeated cache trimming on resize and other redundant syncs.
+        let mut current = Default::default();
+        if core.MemoryUsageTargetLevel(&mut current).is_ok() && current == level { return }
+        if let Err(error) = core.SetMemoryUsageTargetLevel(level) {
+            crate::debug_log(&format!("[webview] memory target failed: {error}"));
+        }
+    });
+    if let Err(error) = result {
+        crate::debug_log(&format!("[webview] memory target dispatch failed: {error}"));
+    }
+}
+
+#[cfg(not(windows))]
+fn memory_target(_: &tauri::WebviewWindow, _: bool) {}
 
 #[cfg(test)]
 mod tests {

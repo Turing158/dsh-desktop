@@ -244,6 +244,7 @@
    * @param kind - one of {@link classify}'s non-ok values.
    */
   function render(kind) {
+    if (document.documentElement.getAttribute?.('data-dsh-ui') === 'vanilla') return
     let el = note()
     if (!el) {
       if (!document.getElementById(STYLE_ID)) {
@@ -284,6 +285,9 @@
    * information the user has not seen.
    * @param outcome - a diagnosis from {@link diagnose}.
    */
+  document.addEventListener('dsh-desktop:ui-mode', () => {
+    if (document.documentElement.getAttribute?.('data-dsh-ui') === 'vanilla') hide()
+  })
   document.addEventListener('dsh-desktop:locale', () => {
     const current = note()?.getAttribute('data-dsh-connection-note')
     if (current) render(current)

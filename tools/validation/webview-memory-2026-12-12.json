@@ -1,0 +1,97 @@
+{
+  "date": "2026-12-12",
+  "browser": {
+    "checks": [
+      "160 completed bodies retire outside the viewport; streaming body stays resident",
+      "native find sees restored historical text, with identical scroll height",
+      "scrolling remounts historical bodies and preserves interacted disclosure state",
+      "scrolling preserves selected historical content",
+      "retired messages refresh changed content; selection across placeholders restores copyable text",
+      "4K static images decode to 2560px backgrounds and 480px display thumbnails",
+      "native gallery opens the original 4K image after its thumbnail is replaced",
+      "thumbnail replacement retains original bytes and releases URLs when removed"
+    ],
+    "samples": {
+      "virtualized": {
+        "nodes": 973,
+        "rich": 3,
+        "height": 80983
+      },
+      "expandedForSearch": {
+        "nodes": 26727,
+        "rich": 161,
+        "height": 80983
+      },
+      "images": {
+        "background": [
+          2560,
+          1440
+        ],
+        "thumbnail": [
+          480,
+          270
+        ],
+        "originalBytes": 164955,
+        "displayBytes": 7118
+      }
+    },
+    "errors": []
+  },
+  "native": {
+    "checks": [
+      "native target getter confirms all transitions",
+      "same document and unsent draft survive all transitions"
+    ],
+    "levels": [
+      {
+        "label": "visible WebView uses NORMAL",
+        "level": 0
+      },
+      {
+        "label": "close switches to LOW",
+        "level": 1
+      },
+      {
+        "label": "close restore switches to NORMAL",
+        "level": 0
+      },
+      {
+        "label": "minimize switches to LOW",
+        "level": 1
+      },
+      {
+        "label": "minimize restore switches to NORMAL",
+        "level": 0
+      },
+      {
+        "label": "enter switches to LOW",
+        "level": 1
+      },
+      {
+        "label": "enter restore switches to NORMAL",
+        "level": 0
+      }
+    ]
+  },
+  "background": {
+    "version": "0.2.1-rc.2",
+    "checks": {
+      "upload": true,
+      "regions": true,
+      "transparency": true,
+      "blur": true,
+      "restart": true,
+      "mainPages": true,
+      "remove": true,
+      "noPageErrors": true
+    }
+  },
+  "pluginTests": {
+    "passed": 816
+  },
+  "rustTests": {
+    "passed": 276,
+    "ignored": 6,
+    "mode": "serial"
+  }
+}

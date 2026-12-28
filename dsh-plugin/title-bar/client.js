@@ -1437,26 +1437,55 @@ var React = require('react')
 
     function desktopUpdateLabel(update) {
       if (update.busy === 'check') return t('正在检测软件更新…')
+      if (update.busy === 'install') return t('正在保存会话并重启…')
+      if (update.busy === 'download') {
+        if (update.progress?.source || update.source) return t('正在下载更新…')
+        return t('正在测试下载速度…')
+      }
+      if (update.result?.readySource) return t('更新包已校验')
       if (update.error) return t('软件更新检测失败')
       if (!update.result) return t('检测软件更新')
       if (!update.result.release) return t('暂无已发布版本')
       return update.result.release.updateAvailable ? t('发现新版本') : t('当前已是最新版本')
     }
 
+    function desktopSize(bytes) {
+      return bytes < 1048576 ? Math.round(bytes / 1024) + ' KiB' : (bytes / 1048576).toFixed(1) + ' MiB'
+    }
+
+    function DesktopDownload(props) {
+      var update = props.update
+      var download = update.result.release.download
+      var progress = update.progress
+      if (update.result.readySource) {
+        return h('p', { className: 'dshTb__aboutText' }, t('请先保存文件，重启会结束终端进程。'))
+      }
+      if (update.busy !== 'download') return null
+      var received = progress?.received || 0
+      return h('div', { className: 'dshTb__desktopTransfer' },
+        h('progress', { max: download.size, value: received, 'aria-label': t('下载进度') }),
+        h('span', null, Math.floor(received / download.size * 100) + '% · ' + desktopSize(received) + ' / ' + desktopSize(download.size)),
+        progress?.bytesPerSecond ? h('span', null, desktopSize(progress.bytesPerSecond) + '/s') : null)
+    }
+
     function DesktopUpdatePanel(props) {
       var update = props.update
       var result = update.result
       var release = result && result.release
+      var download = release && release.download
+      var source = result?.readySource || update.progress?.source || update.source
       var date = release && release.publishedAt ? new Date(release.publishedAt) : null
       var published = date && !Number.isNaN(date.getTime())
         ? date.toLocaleDateString(window.__DSH_I18N__?.locale || 'zh-CN', { year: 'numeric', month: 'short', day: 'numeric' }) : null
-      return h('div', { className: 'dshTb__dialogField dshTb__desktopUpdate', 'aria-busy': update.busy === 'check' },
+      return h('div', { className: 'dshTb__dialogField dshTb__desktopUpdate', 'aria-busy': Boolean(update.busy) },
         h('div', { className: 'dshTb__desktopStatus' },
           h('div', { className: 'dshTb__aboutMark', 'aria-hidden': 'true' }, h(Logo)),
           h('div', { className: 'dshTb__desktopStatusText' },
             h('strong', { role: 'status', 'aria-live': 'polite' }, desktopUpdateLabel(update)),
-            h('span', null, 'dsh desktop'),
+            h('span', null, 'dsh desktop', download ? h(React.Fragment, null, ' · ', desktopSize(download.size)) : null),
           ),
+          download ? h('button', { type: 'button', className: 'dshTb__releaseLink', onClick: props.onOpenRelease, disabled: Boolean(update.busy) },
+            update.busy === 'open' ? t('正在打开…') : t('查看发布页'), ' ↗') : null,
         ),
         h('dl', { className: 'dshTb__versions dshTb__desktopVersions' },
           h('dt', null, t('当前版本')),
@@ -1467,8 +1496,18 @@ var React = require('react')
             release.prerelease ? h('span', { className: 'dshTb__recommendation' }, t('预览版')) : null,
           ) : '—'),
           published ? h(React.Fragment, null, h('dt', null, t('发布时间')), h('dd', null, published)) : null,
+          download ? h(React.Fragment, null, h('dt', null, t('下载源')),
+            h('dd', null, result.readySource || update.busy === 'download'
+              ? source || t('自动测速')
+              : h('select', { 'aria-label': t('下载源'), className: 'dshTb__sourceSelect', value: update.source || '',
+                  disabled: Boolean(update.busy), onChange: function (event) { props.onSource(event.target.value) } },
+                h('option', { value: '' }, t('自动测速')),
+                download.sources.map(function (name) { return h('option', { key: name, value: name }, name) })))) : null,
         ),
+        download ? h(DesktopDownload, { update: update })
+          : release?.updateAvailable && !update.busy ? h('p', { className: 'dshTb__aboutText' }, t('此版本暂无适配当前应用且可校验的更新包。')) : null,
         update.error ? h(UpdateError, { error: update.error }) : null,
+        update.actionError ? h(UpdateError, { error: update.actionError }) : null,
         update.openError ? h(UpdateError, { error: update.openError }) : null,
         release ? h('section', { className: 'dshTb__releaseNotes', 'aria-label': t('更新说明') },
           h('div', { className: 'dshTb__releaseHeading' }, h('h3', null, t('更新说明')), h('span', null, release.name)),
@@ -1482,12 +1521,31 @@ var React = require('react')
       )
     }
 
+    function DesktopUpdateFooter(props) {
+      var update = props.desktopUpdate
+      var release = update.result?.release
+      var blocked = Boolean(update.busy)
+      var ready = update.result?.readySource
+      if (update.busy === 'download') {
+        return h(Button, { variant: 'outline', onClick: props.onCancelDesktop }, t('取消下载'))
+      }
+      return h(React.Fragment, null,
+        h('span', { className: 'dshTb__updateSource' }, 'GitHub Releases'),
+        h(Button, { variant: 'outline', disabled: blocked, onClick: props.onCheckDesktop }, t('重新检测')),
+        release?.download ? h(Button, {
+          variant: 'primary', disabled: blocked, onClick: ready ? props.onInstallDesktop : props.onDownloadDesktop,
+        }, ready ? t('安装并重启') : t('下载更新'))
+          : release ? h(Button, { variant: release.updateAvailable ? 'primary' : 'outline', disabled: blocked, onClick: props.onOpenRelease },
+            update.busy === 'open' ? t('正在打开…') : release.updateAvailable ? t('前往下载') : t('查看发布页')) : null,
+      )
+    }
+
     function UpdateDialog(props) {
       useLocale(React)
       var desktop = props.tab === 'desktop'
       var release = props.desktopUpdate.result && props.desktopUpdate.result.release
       var tabs = [
-        { id: 'desktop', label: t('软件更新'), busy: props.desktopUpdate.busy === 'check', available: !props.desktopUpdate.error && release && release.updateAvailable },
+        { id: 'desktop', label: t('软件更新'), busy: Boolean(props.desktopUpdate.busy), available: !props.desktopUpdate.error && release && release.updateAvailable },
         { id: 'dsh', label: t('dsh 更新'), busy: Boolean(props.update.busy), available: !props.update.error && props.update.versions && props.update.versions.current !== props.update.versions.latest && props.update.versions.current !== props.update.versions.preview },
       ]
       function onTabKey(event) {
@@ -1500,12 +1558,7 @@ var React = require('react')
       return h(Modal, {
         open: true, onClose: props.onClose, title: t('检测更新'), closeLabel: t('关闭窗口'),
         className: 'dshTb__updateDialog', contentClassName: 'dshTb__updateContent',
-        footer: desktop ? h(React.Fragment, null,
-          h('span', { className: 'dshTb__updateSource' }, 'GitHub Releases'),
-          h(Button, { variant: 'outline', disabled: Boolean(props.desktopUpdate.busy), onClick: props.onCheckDesktop }, t('重新检测')),
-          release ? h(Button, { variant: release.updateAvailable ? 'primary' : 'outline', disabled: Boolean(props.desktopUpdate.busy), onClick: props.onOpenRelease },
-            props.desktopUpdate.busy === 'open' ? t('正在打开…') : release.updateAvailable ? t('前往下载') : t('查看发布页')) : null,
-        ) : h(DshUpdateFooter, { update: props.update, onInstall: props.onInstall, onCancel: props.onCancel }),
+        footer: desktop ? h(DesktopUpdateFooter, props) : h(DshUpdateFooter, { update: props.update, onInstall: props.onInstall, onCancel: props.onCancel }),
       },
         h('div', { className: 'dshTb__updateTabs', role: 'tablist', 'aria-label': t('更新组件') }, tabs.map(function (tab) {
           return h('button', {
@@ -1517,7 +1570,7 @@ var React = require('react')
             : tab.available ? h('span', { className: 'dshTb__updateDot', role: 'img', 'aria-label': t('有可用更新') }) : null)
         })),
         h('div', { role: 'tabpanel', id: 'dsh-update-panel-desktop', 'aria-labelledby': 'dsh-update-tab-desktop', hidden: !desktop, tabIndex: 0 },
-          desktop ? h(DesktopUpdatePanel, { update: props.desktopUpdate, version: props.version }) : null),
+          desktop ? h(DesktopUpdatePanel, { update: props.desktopUpdate, version: props.version, onSource: props.onSource, onOpenRelease: props.onOpenRelease }) : null),
         h('div', { role: 'tabpanel', id: 'dsh-update-panel-dsh', 'aria-labelledby': 'dsh-update-tab-dsh', hidden: desktop, tabIndex: 0 },
           desktop ? null : h(DshUpdatePanel, { update: props.update, onCheck: props.onCheck })),
       )
@@ -1711,6 +1764,7 @@ var React = require('react')
       var desktopUpdate = desktopUpdateState[0]
       var setDesktopUpdate = desktopUpdateState[1]
       var desktopUpdatePending = React.useRef(false)
+      var desktopDownload = React.useRef(null)
       var updateTabState = React.useState('desktop')
       var updateTab = updateTabState[0]
       var setUpdateTab = updateTabState[1]
@@ -1845,7 +1899,11 @@ var React = require('react')
           setAppVersion(result.current)
           setDesktopUpdate({ busy: null, result: result, error: null })
         } catch (error) {
-          setDesktopUpdate({ busy: null, result: null, error: String((error && error.message) || error) })
+          var message = String(error?.message || error)
+          setDesktopUpdate(function (previous) {
+            return previous.result?.readySource ? { busy: null, result: previous.result, actionError: message }
+              : { busy: null, result: null, error: message }
+          })
         } finally {
           desktopUpdatePending.current = false
         }
@@ -1863,6 +1921,62 @@ var React = require('react')
         } finally {
           desktopUpdatePending.current = false
           setDesktopUpdate(function (previous) { return Object.assign({}, previous, { busy: null }) })
+        }
+      }
+
+      async function downloadDesktopUpdate() {
+        var result = desktopUpdate.result
+        if (desktopUpdatePending.current || !result?.release?.download || result.readySource) return
+        desktopUpdatePending.current = true
+        var requestId = crypto.randomUUID()
+        desktopDownload.current = requestId
+        var source = desktopUpdate.source || null
+        setDesktopUpdate({ busy: 'download', result: result, source: source })
+        try {
+          var progress = new window.__TAURI__.core.Channel()
+          progress.onmessage = function (value) {
+            if (desktopDownload.current !== requestId) return
+            setDesktopUpdate(function (previous) { return Object.assign({}, previous, { progress: value }) })
+          }
+          var readySource = await invokeHost('download_desktop_update', {
+            identity: window.__DSH_REMOTE_IDENTITY__, targetVersion: result.release.version,
+            requestId: requestId, source: source, onProgress: progress,
+          })
+          setDesktopUpdate({ busy: null, result: Object.assign({}, result, { readySource: readySource }) })
+        } catch (error) {
+          var message = String(error?.message || error)
+          setDesktopUpdate({ busy: null, result: result, source: source, actionError: message === '更新已取消。' ? null : message })
+        } finally {
+          desktopDownload.current = null
+          desktopUpdatePending.current = false
+        }
+      }
+
+      async function cancelDesktopUpdate() {
+        var requestId = desktopDownload.current
+        if (!requestId) return
+        try {
+          await invokeHost('cancel_desktop_update', { identity: window.__DSH_REMOTE_IDENTITY__, requestId: requestId })
+        } catch (error) {
+          if (desktopDownload.current === requestId) {
+            setDesktopUpdate(function (previous) { return Object.assign({}, previous, { actionError: String(error?.message || error) }) })
+          }
+        }
+      }
+
+      async function installDesktopUpdate() {
+        var result = desktopUpdate.result
+        if (desktopUpdatePending.current || !result?.readySource) return
+        desktopUpdatePending.current = true
+        setDesktopUpdate({ busy: 'install', result: result })
+        try {
+          if (await runningSessions(ctx.sessions)) throw new Error('dsh-update-sessions-running')
+          await invokeHost('install_desktop_update', { identity: window.__DSH_REMOTE_IDENTITY__, targetVersion: result.release.version })
+        } catch (error) {
+          desktopUpdatePending.current = false
+          var message = upgradeError(error)
+          if (message === 'dsh-update-sessions-running') message = '会话正在运行，请在任务结束后安装更新。'
+          setDesktopUpdate({ busy: null, result: result, actionError: message })
         }
       }
 
@@ -2577,7 +2691,7 @@ var React = require('react')
           setUpdateOpen(true)
           // Start both immediately. Each operation owns its own pending guard,
           // so a slow/failing check never delays the other tab or a dsh install.
-          checkDesktopUpdate()
+          if (!desktopUpdate.result?.readySource) checkDesktopUpdate()
           checkDshUpdate()
           return
         }
@@ -2793,6 +2907,10 @@ var React = require('react')
           onClose: function () { if (dshUpdate.candidateReady) cancelDshUpdateWait(); updateVisible.current = false; setUpdateOpen(false) },
           onCheck: checkDshUpdate,
           onCheckDesktop: checkDesktopUpdate,
+          onSource: function (source) { setDesktopUpdate({ result: desktopUpdate.result, source: source, busy: null }) },
+          onDownloadDesktop: downloadDesktopUpdate,
+          onCancelDesktop: cancelDesktopUpdate,
+          onInstallDesktop: installDesktopUpdate,
           onOpenRelease: openDesktopRelease,
           onInstall: installDshUpdate,
           onCancel: cancelDshUpdateWait,
@@ -2840,6 +2958,7 @@ var React = require('react')
       // tier, which is why the container renders even while empty), and the
       // theme switch at the right end.
       var remote = isRemotePage()
+      if (remote && uiMode === VANILLA) return null
       var tree = h(
         React.Fragment,
         null,
@@ -3475,13 +3594,19 @@ var React = require('react')
       })
     }
 
-    /** Mount the bar into the frame-wide overlay slot. */
-    function apply(ctx) {
+    function bindDesktop(ctx) {
       if (window.__DSH_REMOTE_THEME__ && typeof ctx.inject === 'function') {
         ctx.inject(['configForms'], function (child) {
           window.__DSH_REMOTE_THEME__.bind(child, child.configForms.get('ui-theme'))
         })
       }
+      bindSessionExport(ctx)
+      bindHeaderSessionTitle(ctx)
+      bindHeaderSessionMenu(ctx)
+    }
+
+    /** Mount the bar into the frame-wide overlay slot. */
+    function apply(ctx) {
       // The frame must leave room for the bar, so the height is published as a
       // custom property the stylesheet reads. Set here rather than hard-coded in
       // CSS so the two cannot drift.
@@ -3491,9 +3616,9 @@ var React = require('react')
       // a native chord. Installed once for the plugin's lifetime.
       trackEditableFocus()
       bindSessionActions(ctx)
-      bindSessionExport(ctx)
-      bindHeaderSessionTitle(ctx)
-      bindHeaderSessionMenu(ctx)
+      const mode = window.__DSH_UI_MODE__
+      if (mode) ctx.effect(() => mode.mount(ctx, inject, bindDesktop), 'desktop session actions')
+      else bindDesktop(ctx)
       bindTitlebarSessionMenu(ctx)
 
       ctx.slots.inject('shell.overlay', function () {

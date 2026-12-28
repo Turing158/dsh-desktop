@@ -164,7 +164,8 @@
    * happened to write. Taken from the served `index.html` (`<title>DeepSeek
    * Harness</title>`), which is what the page had before this script ran.
    */
-  var DEFAULT_TITLE = 'DeepSeek Harness'
+  var DEFAULT_TITLE = document.title || 'DeepSeek Harness'
+  var desktopTitle
 
   var polls = 0
   var timer = null
@@ -275,10 +276,16 @@
    */
   function clearDecorations() {
     var changed = false
-    overlayQueryAll('.dshPluginStatus').forEach(function (node) { node.remove() })
+    overlayQueryAll('.dshPluginStatus, [data-dsh-ghost]').forEach(function (node) { node.remove() })
+    overlayQueryAll("[data-dsh-chrome='collapse-body']").forEach(function (node) { node.removeAttribute(COLLAPSE_ATTRIBUTE) })
     var tagged = overlayQueryAll('[data-dsh-desktop], [data-dsh-relocated], [data-dsh-danger]')
     for (var i = 0; i < tagged.length; i++) {
       var node = tagged[i]
+      if (['reveal-item', 'link-item', 'reveal-divider', 'link-divider', 'reveal-submenu', 'copy-submenu', 'toast'].includes(node.getAttribute('data-dsh-desktop'))) {
+        node.remove()
+        changed = true
+        continue
+      }
       if (node.getAttribute('data-dsh-desktop') === 'copy-id-source' || disabledOpenWithItems.delete(node)) node.disabled = false
       if (node.getAttribute('data-dsh-desktop') === 'nested-menu') {
         node.style.removeProperty('--dsh-menu-left')
@@ -304,10 +311,11 @@
 
     // Give the frontend its own title back; the overlay had replaced it with the
     // active workspace.
-    if (document.title !== DEFAULT_TITLE) {
+    if (desktopTitle && document.title === desktopTitle) {
       document.title = DEFAULT_TITLE
       changed = true
     }
+    desktopTitle = undefined
 
     // A moved bubble belongs to the app, not to this tier: put it back, and drop
     // the removeChild forwarding with it, so 原版 carries neither the node in
@@ -382,7 +390,10 @@
     if (name.length === 0 || name.length > 48) return
 
     var next = name + ' — dsh desktop'
-    if (document.title !== next) document.title = next
+    if (document.title !== next) {
+      if (document.title !== desktopTitle) DEFAULT_TITLE = document.title
+      document.title = desktopTitle = next
+    }
   }
 
   /**
@@ -611,10 +622,10 @@
       // tagging below scans every button in the document.
       // Tag conditional bodies in the mutation microtask, before a quick close
       // can unmount them (animation frames may be throttled in the background).
-      markCollapseBodies()
       // Every batch can mount a dialog, including one arriving while an earlier
       // batch is waiting for its appearance frame. Never defer its first paint.
       markFullSurfaceLayers(false, records)
+      if (!isVanilla()) markCollapseBodies()
       if (scheduled) return
       scheduled = true
       syncRemotePanelChrome()
@@ -968,13 +979,6 @@
 
   /** Run one overlay pass. @returns {boolean} whether the app had mounted. */
   function pass() {
-    // The remote page's quick actions are window chrome, like the bar they sit
-    // in: they are rebuilt in 原版 too, where the drawer CSS still applies and
-    // the rail is still gone — without them a phone in 原版 would have no way to
-    // reach 新会话 / 插件 / 设置 at all.
-    syncRemoteQuickActions()
-    syncRemotePanelChrome()
-
     // Vanilla: the frontend must carry none of this overlay's marks, so the pass
     // is a cleanup rather than a skip. The right-click listener likewise stands
     // down (see {@link onContextMenu}).
@@ -987,13 +991,15 @@
       // therefore keep clear of the bar's strip in 原版 too — skipping this is what
       // put the settings panel's header back under the bar the moment the user
       // switched to 原版.
-      markFullSurfaceLayers(true)
+      if (!isRemotePage()) markFullSurfaceLayers(true)
       // Still report readiness: the mount poll uses this to stop waiting and
       // hand over to the steady-state interval, which is what keeps watching for
       // a switch back to the new styles.
       return decorateComposerPresent()
     }
 
+    syncRemoteQuickActions()
+    syncRemotePanelChrome()
     // `sweep: true` — the periodic pass is the backstop that catches a layer with
     // no role of its own, which the cheap candidate set would miss.
     markFullSurfaceLayers(true)
@@ -1641,7 +1647,7 @@
   }
 
   function openAttachmentImageMenu(event, image) {
-    var source = image.currentSrc || image.src
+    var source = image.getAttribute('data-dsh-image-original') || image.currentSrc || image.src
     if (!source) return
     var name = image.alt
     var previousFocus = document.activeElement
@@ -2690,10 +2696,11 @@
 
     function scan() {
       owners.forEach(function (original, owner) {
-        if (owner.list.current && owner.list.current.isConnected) return
+        if (!isVanilla() && owner.list.current && owner.list.current.isConnected) return
         owner.getSnapshotBeforeUpdate = original
         owners.delete(owner)
       })
+      if (isVanilla()) return
       document.querySelectorAll(treeSelector).forEach(function (tree) {
         var fiberKey = Object.keys(tree).find(function (key) { return key.indexOf('__reactFiber$') === 0 })
         for (var fiber = tree[fiberKey], depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {
@@ -2711,6 +2718,7 @@
     function syncPreference() {
       // Clear immediately: disabling motion must not leave an inert exit behind.
       if (!animationsActive()) owners.forEach(function (_, owner) { owner.clear() })
+      scan()
     }
     var observer = new MutationObserver(function (records) {
       if (records.some(function (record) {
@@ -5082,7 +5090,7 @@
   /** The native tab strip owns the phone's collapse button. Cover the session
    * header while open so the tabs and collapse action occupy just one row. */
   function syncRemotePanelChrome() {
-    if (!isRemotePage()) return
+    if (!isRemotePage() || isVanilla()) return
     var panel = remoteOpenPanel()
     var corner = document.querySelector('[data-conversation-header-corner]')
     var active = panel !== null && corner !== null

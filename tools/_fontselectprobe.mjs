@@ -199,7 +199,7 @@ try {
         await evaluate(`document.querySelector('#appearance').style.width = '${width}px'`)
         const geometry = await evaluate(`(() => {
           const pill = document.querySelector('.dshAppearance__selector');
-          const row = document.querySelector('.dshAppearance').children[1];
+          const row = document.querySelector('.dshAppearance__card').children[1];
           const r = row.getBoundingClientRect(), p = pill.getBoundingClientRect();
           return { width: p.width, right: r.right - p.right, center: r.y + r.height/2 - p.y - p.height/2 };
         })()`)

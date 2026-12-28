@@ -1,0 +1,365 @@
+{
+  "date": "2026-12-13",
+  "fixtureBefore": {
+    "checks": [
+      "160 completed bodies retire outside the viewport; streaming body stays resident",
+      "native find sees restored historical text",
+      "measured placeholders preserve exact scroll height",
+      "cold and warm session switches mount only nearby bodies; cached heights and session isolation survive revisits",
+      "resizing and equivalent data updates avoid full transcript rehydration",
+      "scrolling remounts historical bodies and preserves interacted disclosure state",
+      "scrolling preserves selected historical content",
+      "retired messages refresh changed content; selection across placeholders restores copyable text",
+      "4K static images decode to 2560px backgrounds and 480px display thumbnails",
+      "native gallery opens the original 4K image after its thumbnail is replaced",
+      "thumbnail replacement retains original bytes and releases URLs when removed"
+    ],
+    "samples": {
+      "virtualized": {
+        "nodes": 973,
+        "rich": 3,
+        "height": 80983
+      },
+      "initial": {
+        "session": "A",
+        "commitMs": 215,
+        "commitMounts": 161,
+        "start": 796.7000000029802,
+        "totalMounts": 161
+      },
+      "expandedForSearch": {
+        "nodes": 26727,
+        "rich": 161,
+        "height": 80983
+      },
+      "switches": [
+        {
+          "session": "B",
+          "commitMs": 187.39999999850988,
+          "commitMounts": 161,
+          "start": 1817.2000000029802,
+          "frameMs": 228.89999999850988,
+          "frameMounts": 161,
+          "totalMounts": 161,
+          "height": 80983,
+          "rich": 3
+        },
+        {
+          "session": "A",
+          "commitMs": 176.40000000596046,
+          "commitMounts": 161,
+          "start": 2203.5,
+          "frameMs": 216.80000000447035,
+          "frameMounts": 161,
+          "totalMounts": 161,
+          "height": 80983,
+          "rich": 3
+        },
+        {
+          "session": "B",
+          "commitMs": 175.09999999403954,
+          "commitMounts": 161,
+          "start": 2613.4000000059605,
+          "frameMs": 218.19999999552965,
+          "frameMounts": 161,
+          "totalMounts": 161,
+          "height": 80983,
+          "rich": 3
+        },
+        {
+          "session": "A",
+          "commitMs": 174.70000000298023,
+          "commitMounts": 161,
+          "start": 2986,
+          "frameMs": 218.30000000447035,
+          "frameMounts": 161,
+          "totalMounts": 161,
+          "height": 80983,
+          "rich": 3
+        }
+      ],
+      "resizeMounts": 158,
+      "refreshMounts": 158,
+      "images": {
+        "background": [
+          2560,
+          1440
+        ],
+        "thumbnail": [
+          480,
+          270
+        ],
+        "originalBytes": 164955,
+        "displayBytes": 7118
+      }
+    },
+    "errors": []
+  },
+  "fixtureAfter": {
+    "baseline": false,
+    "checks": [
+      "160 completed bodies retire outside the viewport; streaming body stays resident",
+      "native find sees restored historical text",
+      "measured placeholders preserve exact scroll height",
+      "cold and warm session switches mount only nearby bodies; cached heights and session isolation survive revisits",
+      "resizing and equivalent data updates avoid full transcript rehydration",
+      "completed offscreen streams retire and resumed streams immediately restore their renderer",
+      "scrolling remounts historical bodies and preserves interacted disclosure state",
+      "scrolling preserves selected historical content",
+      "retired messages refresh changed content; selection across placeholders restores copyable text",
+      "4K static images decode to 2560px backgrounds and 480px display thumbnails",
+      "native gallery opens the original 4K image after its thumbnail is replaced",
+      "thumbnail replacement retains original bytes and releases URLs when removed"
+    ],
+    "samples": {
+      "virtualized": {
+        "nodes": 810,
+        "rich": 2,
+        "height": 175270
+      },
+      "initial": {
+        "session": "A",
+        "commitMs": 5.699999995529652,
+        "commitMounts": 1,
+        "selectionReads": 0,
+        "start": 2295.2000000029802,
+        "totalMounts": 3
+      },
+      "expandedForSearch": {
+        "nodes": 26727,
+        "rich": 161,
+        "height": 80983
+      },
+      "switches": [
+        {
+          "session": "B",
+          "commitMs": 4.5999999940395355,
+          "commitMounts": 1,
+          "selectionReads": 0,
+          "start": 2832.3000000044703,
+          "frameMs": 14.299999997019768,
+          "frameMounts": 1,
+          "totalMounts": 3,
+          "height": 174677,
+          "rich": 3
+        },
+        {
+          "session": "A",
+          "commitMs": 12.5,
+          "commitMounts": 1,
+          "selectionReads": 0,
+          "start": 3024.7000000029802,
+          "frameMs": 37,
+          "frameMounts": 1,
+          "totalMounts": 3,
+          "height": 80983,
+          "rich": 3
+        },
+        {
+          "session": "B",
+          "commitMs": 10.100000001490116,
+          "commitMounts": 1,
+          "selectionReads": 0,
+          "start": 3225.7000000029802,
+          "frameMs": 34.69999999552965,
+          "frameMounts": 1,
+          "totalMounts": 3,
+          "height": 174677,
+          "rich": 3
+        },
+        {
+          "session": "A",
+          "commitMs": 2.600000001490116,
+          "commitMounts": 1,
+          "selectionReads": 0,
+          "start": 3426.10000000149,
+          "frameMs": 10.600000001490116,
+          "frameMounts": 1,
+          "totalMounts": 3,
+          "height": 80983,
+          "rich": 3
+        }
+      ],
+      "resizeMounts": 0,
+      "refreshMounts": 0,
+      "images": {
+        "background": [
+          2560,
+          1440
+        ],
+        "thumbnail": [
+          480,
+          270
+        ],
+        "originalBytes": 164955,
+        "displayBytes": 7118
+      }
+    },
+    "errors": [],
+    "browser": "159.0.4402.55"
+  },
+  "nativeBeforeSelectionFix": {
+    "checks": [
+      "two native sessions switch repeatedly with bounded rich bodies, tail following and draft restoration",
+      "native streamed tools and text at 20 and 80 steps",
+      "composer remains editable",
+      "no browser errors"
+    ],
+    "errors": [],
+    "resourceErrorCount": 6,
+    "switches": [
+      {
+        "session": "session-long-task-other",
+        "firstBodyMs": 757.0999999940395,
+        "bodies": 30,
+        "rich": 1,
+        "tail": true,
+        "frames": {
+          "count": 62,
+          "p95": 20.799999999995634,
+          "max": 611.1999999999971
+        },
+        "longTasks": [
+          85,
+          602
+        ]
+      },
+      {
+        "session": "session-long-task-performance",
+        "firstBodyMs": 4940.5,
+        "bodies": 101,
+        "rich": 2,
+        "tail": true,
+        "frames": {
+          "count": 61,
+          "p95": 14,
+          "max": 4805.5
+        },
+        "longTasks": [
+          57,
+          4781
+        ]
+      },
+      {
+        "session": "session-long-task-other",
+        "firstBodyMs": 691.4000000059605,
+        "bodies": 30,
+        "rich": 1,
+        "tail": true,
+        "frames": {
+          "count": 61,
+          "p95": 7.100000000005821,
+          "max": 576.3999999999942
+        },
+        "longTasks": [
+          62,
+          568
+        ]
+      },
+      {
+        "session": "session-long-task-performance",
+        "firstBodyMs": 4980.29999999702,
+        "bodies": 101,
+        "rich": 2,
+        "tail": true,
+        "frames": {
+          "count": 61,
+          "p95": 14,
+          "max": 4854.099999999991
+        },
+        "longTasks": [
+          4831
+        ]
+      }
+    ]
+  },
+  "nativeAfter": {
+    "checks": [
+      "two native sessions switch repeatedly with bounded rich bodies, tail following and draft restoration",
+      "revisiting a session preserves its historical reading position",
+      "native history seeded for session switch regression",
+      "composer remains editable",
+      "no browser errors"
+    ],
+    "errors": [],
+    "resourceErrorCount": 4,
+    "switches": [
+      {
+        "session": "session-long-task-other",
+        "firstBodyMs": 200.40000000596046,
+        "bodies": 30,
+        "rich": 1,
+        "tail": true,
+        "frames": {
+          "count": 52,
+          "p95": 55.599999999998545,
+          "max": 83.40000000000146
+        },
+        "longTasks": [
+          78,
+          57
+        ]
+      },
+      {
+        "session": "session-long-task-performance",
+        "firstBodyMs": 276.69999999552965,
+        "bodies": 101,
+        "rich": 2,
+        "tail": true,
+        "frames": {
+          "count": 60,
+          "p95": 34.599999999998545,
+          "max": 132
+        },
+        "longTasks": [
+          51,
+          110
+        ]
+      },
+      {
+        "session": "session-long-task-other",
+        "firstBodyMs": 164.10000000149012,
+        "bodies": 30,
+        "rich": 1,
+        "tail": true,
+        "frames": {
+          "count": 58,
+          "p95": 20.69999999999709,
+          "max": 69.29999999999563
+        },
+        "longTasks": [
+          56
+        ]
+      },
+      {
+        "session": "session-long-task-performance",
+        "firstBodyMs": 248.39999999850988,
+        "bodies": 101,
+        "rich": 2,
+        "tail": true,
+        "frames": {
+          "count": 60,
+          "p95": 20.900000000001455,
+          "max": 131.90000000000146
+        },
+        "longTasks": [
+          106
+        ]
+      }
+    ]
+  },
+  "verification": {
+    "pluginTests": {
+      "passed": 816,
+      "failed": 0
+    },
+    "syntax": "passed",
+    "diffWhitespace": "passed"
+  },
+  "caveats": [
+    "Native before metrics already include deferred mounting; they isolate the selection/layout fix.",
+    "Timing uses isolated Edge with local scripted model, not the user session or Task Manager process memory.",
+    "Unmeasured bodies use estimated heights and adjust on reveal. Search and select-all temporarily restore rich bodies.",
+    "Native run logged 7 resource 404s and no JavaScript or slot errors."
+  ]
+}

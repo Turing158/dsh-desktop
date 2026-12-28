@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { withGitHubCliCompatibility } from './compatibility/forge-github.mjs'
+import { withForgeCliCompatibility } from './compatibility/forge-cli.mjs'
 
 const preload = resolve('dsh-plugin/plugin-control/prepare-boot.mjs')
 function fixture({ fileOverlays = false } = {}) {
@@ -62,17 +62,23 @@ test('preload preserves the CLI entrypoint and argv, shares imports, and does no
   assert.deepEqual(readFileSync(f.trace, 'utf8').trim().split('\n'), ['main-import', 'prepare', 'worker-import'])
 })
 
-test('desktop preload sends the GitHub provider’s multiline GraphQL field through stdin on Windows', () => {
+function forgeFixture(providerName, execaSource) {
   const f = fixture()
   const modules = join(f.root, 'runtime/node_modules')
-  const provider = join(modules, '@deepseek-ai/dsh-experimental-forge-github/lib')
+  const provider = join(modules, '@deepseek-ai', providerName, 'lib')
   const execa = join(modules, 'execa')
   mkdirSync(provider, { recursive: true })
   mkdirSync(execa, { recursive: true })
   writeFileSync(join(provider, '../package.json'), '{"type":"module","exports":"./lib/index.js"}')
   writeFileSync(join(provider, 'index.js'), `export { execa } from 'execa'`)
   writeFileSync(join(execa, 'package.json'), '{"type":"module","exports":"./index.js"}')
-  writeFileSync(join(execa, 'index.js'), 'export const execa = (file, args, options) => ({ file, args, options })')
+  writeFileSync(join(execa, 'index.js'), execaSource)
+  f.env.DSH_DESKTOP_IDLE_OPTIMIZATIONS = '0'
+  return f
+}
+
+test('desktop preload sends the GitHub provider’s multiline GraphQL field through stdin on Windows', () => {
+  const f = forgeFixture('dsh-experimental-forge-github', 'export const execa = (file, args, options) => ({ file, args, options })')
   writeFileSync(f.entry, `
     import { execa as run } from '@deepseek-ai/dsh-experimental-forge-github'
     import { execa as other } from 'execa'
@@ -85,7 +91,6 @@ test('desktop preload sends the GitHub provider’s multiline GraphQL field thro
       run('gh', ['api', 'graphql', '-f', 'query={viewer{login}}'], options)])
     writeFileSync(process.env.TEST_RESULT, JSON.stringify({ results, query, args, options }))
   `)
-  f.env.DSH_DESKTOP_IDLE_OPTIMIZATIONS = '0'
   const run = f.run()
   assert.equal(run.status, 0, run.stderr)
   const { results, query, args, options } = JSON.parse(readFileSync(f.result, 'utf8'))
@@ -99,14 +104,47 @@ test('desktop preload sends the GitHub provider’s multiline GraphQL field thro
   assert.deepEqual(singleLine, { file: 'gh', args: ['api', 'graphql', '-f', 'query={viewer{login}}'], options })
 })
 
+test('Windows GitLab preload reports missing glab without leaking cmd stderr and preserves real CLI errors', { skip: process.platform !== 'win32' }, () => {
+  const f = forgeFixture('dsh-forge-gitlab', `
+    let available = false
+    export function execa(file, args, options) {
+      if (file.endsWith('where.exe')) {
+        const exitCode = available ? 0 : 1
+        available = true
+        return { exitCode }
+      }
+      return { exitCode: 1, stderr: available ? '请登录 GitLab' : '\\ufffd\\ufffd', args }
+    }
+  `)
+  writeFileSync(f.entry, `
+    import { execa as run } from '@deepseek-ai/dsh-forge-gitlab'
+    import { execa as other } from 'execa'
+    import { writeFileSync } from 'node:fs'
+    const args = ['api', 'graphql', '-f', 'query=query {\\n  currentUser { username }\\n}']
+    const options = { reject: false, stdin: 'ignore', extendEnv: false, env: { Path: process.env.Path } }
+    const untouched = await other('glab', args, options)
+    const missing = await run('glab', args, options)
+    const retry = await run('glab', args, options)
+    writeFileSync(process.env.TEST_RESULT, JSON.stringify({ untouched, missing, retry, args }))
+  `)
+  const run = f.run()
+  assert.equal(run.status, 0, run.stderr)
+  const { untouched, missing, retry, args } = JSON.parse(readFileSync(f.result, 'utf8'))
+  assert.equal(untouched.stderr, '\ufffd\ufffd')
+  assert.equal(missing.code, 'ENOENT')
+  assert.equal(missing.exitCode, undefined)
+  assert.equal(missing.stderr, undefined)
+  assert.deepEqual(retry, { exitCode: 1, stderr: '请登录 GitLab', args })
+})
+
 test('concurrent GitHub reads share the Windows CLI lookup and recover on refresh', { skip: process.platform !== 'win32' }, async () => {
   const calls = []
   let available = false
   const reply = { exitCode: 4, stderr: 'Run gh auth login to authenticate.' }
-  const run = withGitHubCliCompatibility(async (file, args, options) => {
+  const run = withForgeCliCompatibility(async (file, args, options) => {
     calls.push({ file, args, options })
     return file.endsWith('where.exe') ? { exitCode: available ? 0 : 1 } : reply
-  })
+  }, 'github')
   const args = ['api', 'graphql', '-f', 'query=query {\n  viewer { login }\n}']
   const options = { stdin: 'ignore', reject: false, cancelSignal: new AbortController().signal }
   const failures = await Promise.all(Array.from({ length: 3 }, () => run('gh', args, options)))

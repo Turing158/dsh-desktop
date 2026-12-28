@@ -9,16 +9,25 @@
   const duplicates = new WeakSet()
 
   function sync(list) {
+    const vanilla = document.documentElement.getAttribute('data-dsh-ui') === 'vanilla'
     const seen = new Set()
     for (const notice of list.querySelectorAll('[data-forge-review-section] > [role="status"]')) {
       const command = notice.querySelector('code')?.textContent
       let key = command?.startsWith('gh auth login --hostname ') ? command : null
       const text = notice.firstChild
+      if (vanilla) {
+        const saved = translated.get(text)
+        if (saved && text.data === saved.message) text.data = saved.original
+        translated.delete(text)
+        if (duplicates.delete(notice)) notice.style.removeProperty('display')
+        continue
+      }
       if (text?.nodeType === Node.TEXT_NODE && text === notice.lastChild &&
-          (text.data.endsWith(missingCli) || text.data === translated.get(text))) {
+          (text.data.endsWith(missingCli) || text.data === translated.get(text)?.message)) {
         key = missingCli
         const message = window.__DSH_I18N__?.t(installHint) ?? installHint
-        translated.set(text, message)
+        const original = text.data.endsWith(missingCli) ? text.data : translated.get(text).original
+        translated.set(text, { message, original })
         if (text.data !== message) text.data = message
       }
 
@@ -55,4 +64,5 @@
     }
   }).observe(document.documentElement, { childList: true, subtree: true })
   document.addEventListener('dsh-desktop:locale', () => document.querySelectorAll(listSelector).forEach(sync))
+  document.addEventListener('dsh-desktop:ui-mode', () => document.querySelectorAll(listSelector).forEach(sync))
 })()

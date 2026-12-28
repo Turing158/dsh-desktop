@@ -71,17 +71,20 @@ test('desktop save uses native Save As with original bytes; cancellation and err
 test('image menu enables desktop copy without ClipboardItem or navigator.clipboard', async () => {
   for (const native of [true, false]) {
     const buttons = [{ disabled: true }, { disabled: true }]
+    const reads = []
     const f = fixture({
       window: native ? { __TAURI__: { core: { invoke() {} } } } : {},
       document: { activeElement: null }, AbortController, MENU_MARGIN: 8, titlebarHeight: () => 44,
       showTextMenu: () => ({ menu: { setAttribute() {}, querySelectorAll: () => buttons } }),
-      fetch: async () => ({ ok: true, blob: async () => new Blob(['png'], { type: 'image/png' }) }),
+      fetch: async source => { reads.push(source); return { ok: true, blob: async () => new Blob(['png'], { type: 'image/png' }) } },
     })
     vm.runInNewContext(actions + menuAction, f)
-    f.openAttachmentImageMenu({}, { src: 'blob:fixture', alt: 'image.png' })
+    f.openAttachmentImageMenu({}, { src: 'blob:thumbnail', alt: 'image.png',
+      getAttribute: name => name === 'data-dsh-image-original' ? 'blob:fixture' : null })
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(buttons[0].disabled, !native)
     assert.equal(buttons[1].disabled, false)
+    assert.deepEqual(reads, ['blob:fixture'], 'copy/save reads original bytes instead of the display thumbnail')
   }
 })
 

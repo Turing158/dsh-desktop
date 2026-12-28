@@ -32,7 +32,7 @@ export function readTitleBarStyles() {
 function apply(ctx) {
   ctx.inject?.(['agents'], child => observeUpdateActivity(child))
   ctx.on('webserver/index-inject', table => {
-    table.push({ kind: 'style', placement: 'head', text: readTitleBarStyles() })
+    table.push({ kind: 'style', placement: 'head', desktopStyle: 'chrome', text: readTitleBarStyles() })
     const theme = readFileSync(new URL('../ui-overlay/remote-theme.js', import.meta.url), 'utf8')
     table.push({ kind: 'script', placement: 'head', text: theme.replace(/<\/script/gi, '<\\/script') })
     // Runs after upstream's body bootstrap, before the client modules mount.

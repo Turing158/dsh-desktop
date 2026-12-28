@@ -128,7 +128,7 @@ function chromeAttributesScript(uiMode, titlebarMode, titlebarHover, colorScheme
     [MODE_ATTRIBUTE, uiMode],
     [TITLEBAR_MODE_ATTRIBUTE, titlebarMode],
     [TITLEBAR_HOVER_ATTRIBUTE, titlebarHover],
-    ['data-dsh-color-scheme', normalizeColorScheme(colorScheme)],
+    ...(uiMode === VANILLA_MODE ? [] : [['data-dsh-color-scheme', normalizeColorScheme(colorScheme)]]),
   ]
   const statements = pairs
     .map(([name, value]) => {
@@ -383,7 +383,7 @@ function apply(ctx, rawConfig) {
     // stylesheet below is parsed. Rows render into their placement group in
     // table order, so pushing it here is what makes 原版 flash-free. It does not
     // depend on `enableCss`/`enableJs`: the mode is also what the DOM tier reads.
-    table.push({
+    table.unshift({
       kind: 'script',
       placement: 'head',
       text: chromeAttributesScript(readUiMode(ctx), TITLEBAR_FULL, 'on', (() => {
@@ -393,27 +393,26 @@ function apply(ctx, rawConfig) {
     // LAN HTTP lacks secure-context-only helpers required by upstream clients.
     for (const [file, kind] of [['ui-overlay/browser-compat.js', 'script'], ['ui-overlay/slot-compat.js', 'script'], ['ui-overlay/mobile.css', 'style']]) {
       const asset = readAsset(join(HERE, file), ctx)
-      if (asset !== undefined) table.push({ kind, placement: 'head', text: neutralise(asset, kind) })
+      if (asset !== undefined) table.push({ kind, placement: 'head', desktopStyle: kind === 'style' && 'overlay', text: neutralise(asset, kind) })
     }
     // The connection note tells a phone page WHY its session list cannot load
     // (fence 403 / spent login / unreachable host) — failures the upstream
-    // connection pill reports as a bare "disconnected". Functional, so it
-    // rides in 原版 too, like the terminal assets below.
+    // connection pill reports as a bare "disconnected".
     for (const file of ['connection-note.js', 'forge-notices.js']) {
       const asset = readAsset(join(HERE, 'ui-overlay', file), ctx)
       if (asset !== undefined) table.push({ kind: 'script', placement: 'head', text: neutralise(asset, 'script') })
     }
-    // Functional assets survive 原版 and load before the client plugin mounts.
+    // Keep the terminal runtime available for a live switch back to desktop.
     for (const [file, kind, tag] of [['terminal.css', 'style', 'style'], ['terminal.js', 'script', 'script']]) {
       const asset = readAsset(join(HERE, 'sidebar-terminal', 'assets', file), ctx)
-      if (asset !== undefined) table.push({ kind, placement: 'head', text: neutralise(asset, tag) })
+      if (asset !== undefined) table.push({ kind, placement: 'head', desktopStyle: kind === 'style' && 'overlay', text: neutralise(asset, tag) })
     }
 
     if (enableCss) {
       const css = readAsset(CSS_FILE, ctx)
       if (css !== undefined) {
-        table.push({ kind: 'style', text: neutralise(css, 'style') })
-        table.push({ kind: 'style', placement: 'head', text: neutralise(colorSchemeStyles(), 'style') })
+        table.push({ kind: 'style', desktopStyle: 'overlay', text: neutralise(css, 'style') })
+        table.push({ kind: 'style', placement: 'head', desktopStyle: 'overlay', text: neutralise(colorSchemeStyles(), 'style') })
       }
     }
 

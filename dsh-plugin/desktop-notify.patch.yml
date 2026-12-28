@@ -32,9 +32,8 @@
 - id: ui-sidebar-browser
   disabled: false
 
-# The desktop controller supplies the same inventory tab with persistent switches.
-- id: ui-settings-plugin-inventory
-  disabled: true
+# Keep the profile's inventory available. The page mounts either the original
+# inventory or the desktop controller according to the current UI mode.
 
 # Independent UI/notification plugins are mounted below:
 #

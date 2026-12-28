@@ -269,6 +269,10 @@ var React = require('react')
       return COLOR_SCHEME_OPTIONS.some(function (option) { return option.id === value }) ? value : 'default'
     }
     function applyColorScheme(value) {
+      if (document.documentElement.getAttribute(MODE_ATTRIBUTE) === VANILLA) {
+        document.documentElement.removeAttribute(COLOR_SCHEME_ATTRIBUTE)
+        return
+      }
       document.documentElement.setAttribute(COLOR_SCHEME_ATTRIBUTE, colorScheme(value))
     }
 
@@ -714,7 +718,7 @@ var React = require('react')
      */
     function applyAnimation(preference) {
       var root = document.documentElement
-      if (preference === 'system') {
+      if (preference === 'system' || root.getAttribute(MODE_ATTRIBUTE) === VANILLA) {
         // Absent means "follow the OS", which is what the stylesheet's media
         // query expects. Removing it keeps that single meaning.
         root.removeAttribute('data-dsh-desktop-animation')
@@ -835,7 +839,7 @@ var React = require('react')
               borderRadius: '12px',
               // Compact rows are shorter than the theme cubes, as requested,
               // while keeping the same width behaviour so the groups align.
-              padding: compact ? '8px 20px' : '14px 24px',
+              padding: props.colorSchemes ? '8px 18px' : compact ? '8px 20px' : '14px 24px',
               minWidth: '88px',
               flex: '0 0 auto',
             },
@@ -848,6 +852,7 @@ var React = require('react')
       return h(
         'div',
         {
+          className: 'dshAppearance__row',
           role: 'group',
           'aria-label': props.title,
           style: {
@@ -855,7 +860,6 @@ var React = require('react')
             flexDirection: 'column',
             gap: '8px',
             padding: '16px 0',
-            borderBottom: '0.5px solid var(--dsw-alias-border-l2)',
           },
         },
         h(
@@ -892,6 +896,7 @@ var React = require('react')
           buttons,
         ),
         props.control,
+        props.error ? h('p', { role: 'alert' }, props.error) : null,
       )
     }
 
@@ -1161,6 +1166,155 @@ var React = require('react')
       return result
     }
 
+    /** Bound decoded display surfaces. Attachment bytes remain owned by DSH. */
+    async function imageDisplayBlob(blob, maxEdge, maxPixels) {
+      var bitmap, image, source, canvas
+      try {
+        if (typeof createImageBitmap === 'function') bitmap = await createImageBitmap(blob)
+        else {
+          source = URL.createObjectURL(blob)
+          image = new Image()
+          image.src = source
+          await image.decode()
+        }
+        var width = bitmap ? bitmap.width : image.naturalWidth
+        var height = bitmap ? bitmap.height : image.naturalHeight
+        var scale = Math.min(1, maxEdge / width, maxEdge / height, Math.sqrt(maxPixels / (width * height)))
+        if (!(scale < 1)) return blob
+        // Preserve animation rather than silently replacing it with frame one.
+        if (blob.type === 'image/gif') return blob
+        if (blob.type === 'image/png' || blob.type === 'image/webp') {
+          var header = new DataView(await blob.slice(0, 65536).arrayBuffer())
+          var offset = blob.type === 'image/png' ? 8 : 12
+          while (offset + 8 <= header.byteLength) {
+            var type = header.getUint32(offset + (blob.type === 'image/png' ? 4 : 0))
+            if (type === 0x6163544c || type === 0x414e494d) return blob // acTL / ANIM
+            if (blob.type === 'image/png' && type === 0x49444154) break // IDAT: acTL must precede image data
+            if (blob.type === 'image/webp' && type === 0x56503858 && offset + 9 <= header.byteLength
+              && (header.getUint8(offset + 8) & 2)) return blob // VP8X animation flag
+            var length = header.getUint32(offset + (blob.type === 'image/png' ? 0 : 4), blob.type === 'image/webp')
+            offset += blob.type === 'image/png' ? length + 12 : length + 8 + (length % 2)
+          }
+          // Unusually large metadata can put animation headers past this probe.
+          // Preserve those bytes rather than flattening an unknown format.
+          if (offset + 8 > header.byteLength && offset + 8 <= blob.size) return blob
+        }
+        canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(width * scale))
+        canvas.height = Math.max(1, Math.round(height * scale))
+        var context = canvas.getContext('2d')
+        if (!context) throw new Error(t('图片无法解码，请选择其他图片'))
+        context.drawImage(bitmap || image, 0, 0, canvas.width, canvas.height)
+        return await new Promise(function (resolve, reject) {
+          canvas.toBlob(function (result) { result ? resolve(result) : reject(new Error(t('无法读取图片，请重新选择'))) }, 'image/webp', 0.88)
+        })
+      } finally {
+        bitmap?.close()
+        if (image) image.src = ''
+        if (source) URL.revokeObjectURL(source)
+        if (canvas) { canvas.width = 1; canvas.height = 1 }
+      }
+    }
+
+    function imageDataBlob(source) {
+      var comma = source.indexOf(','), binary = atob(source.slice(comma + 1))
+      var bytes = Uint8Array.from(binary, function (char) { return char.charCodeAt(0) })
+      return new Blob([bytes], { type: source.slice(5, comma).split(';')[0] })
+    }
+
+    function imageDataURL(blob) {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader()
+        reader.onload = function () { resolve(reader.result) }
+        reader.onerror = function () { reject(new Error(t('无法读取图片，请重新选择'))) }
+        reader.readAsDataURL(blob)
+      })
+    }
+
+    /** Replace only the DOM thumbnail. Native click handlers still own the
+     * original URL; copy/save explicitly resolve the original marker too. */
+    function bindImagePreviews() {
+      if (!document.body || !window.IntersectionObserver || !window.MutationObserver) return function () {}
+      var selector = '[class*="_imageItem"] > button > img, [data-composer-card] button[class*="_thumbnail"] > img, button[data-variant="single"] > img, button[data-variant="tile"] > img, button[data-variant="thumbnail"] > img'
+      var entries = new Map(), pending = new Set(), active = 0, disposed = false
+      function forget(image, entry, restore) {
+        entry.controller.abort()
+        pending.delete(image)
+        visibility.unobserve(image)
+        entries.delete(image)
+        if (restore && entry.url && image.src === entry.url) image.src = entry.source
+        image.removeAttribute('data-dsh-image-original')
+        if (entry.url) URL.revokeObjectURL(entry.url)
+      }
+      function pump() {
+        if (disposed || active >= 2) return
+        var image = pending.values().next().value
+        if (!image) return
+        pending.delete(image)
+        var entry = entries.get(image)
+        if (!entry || !image.isConnected) { pump(); return }
+        active++
+        ;(async function () {
+          try {
+            var response = await fetch(entry.source, { signal: entry.controller.signal })
+            if (!response.ok) return
+            var blob = await response.blob()
+            if (!/^image\/(png|jpeg|webp|bmp)$/.test(blob.type)) return
+            var display = await imageDisplayBlob(blob, 480, 480 * 480)
+            if (display === blob || disposed || entry.controller.signal.aborted || entries.get(image) !== entry || !image.isConnected || image.src !== entry.source) return
+            entry.url = URL.createObjectURL(display)
+            image.setAttribute('data-dsh-image-original', entry.source)
+            image.src = entry.url
+          } catch (_) {
+            // A failed/retired preview leaves the native image and retry intact.
+          } finally { active--; pump() }
+        })()
+        pump()
+      }
+      function track(image) {
+        if (!image.matches(selector) || image.closest('[role="dialog"], [data-dsh-ghost]')) return
+        var entry = entries.get(image)
+        if (entry && (image.src === entry.url || image.src === entry.source)) return
+        if (entry) forget(image, entry, false)
+        if (!image.src || (image.naturalWidth && image.naturalWidth <= 480 && image.naturalHeight <= 480)) return
+        image.loading = 'lazy'
+        image.decoding = 'async'
+        entries.set(image, { source: image.src, url: '', controller: new AbortController(), requested: false })
+        visibility.observe(image)
+      }
+      var visibility = new IntersectionObserver(function (records) {
+        records.forEach(function (record) {
+          var entry = entries.get(record.target)
+          if (entry && record.isIntersecting && !entry.requested) {
+            entry.requested = true
+            pending.add(record.target)
+          }
+        })
+        pump()
+      }, { rootMargin: '400px 0px' })
+      function added(node) {
+        if (node.nodeType !== 1) return
+        if (node.tagName === 'IMG') track(node)
+        node.querySelectorAll(selector).forEach(track)
+      }
+      var observer = new MutationObserver(function (records) {
+        var removed = false
+        records.forEach(function (record) {
+          if (record.type === 'attributes') track(record.target)
+          else { record.addedNodes.forEach(added); removed ||= record.removedNodes.length > 0 }
+        })
+        if (removed) entries.forEach(function (entry, image) { if (!image.isConnected) forget(image, entry, true) })
+      })
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
+      document.querySelectorAll(selector).forEach(track)
+      return function () {
+        disposed = true
+        observer.disconnect(); visibility.disconnect()
+        entries.forEach(function (entry, image) { forget(image, entry, true) })
+        pending.clear()
+      }
+    }
+
     function BackgroundSettings(props) {
       useLocale(React)
       var state = props.state
@@ -1189,30 +1343,20 @@ var React = require('react')
         try {
           if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) throw new Error(t('请选择 PNG、JPG、WebP 或 GIF 图片'))
           if (file.size > 5 * 1024 * 1024) throw new Error(t('图片不能超过 5 MB，请压缩后重试'))
-          var data = await new Promise(function (resolve, reject) {
-            var reader = new FileReader()
-            reader.onload = function () { resolve(reader.result) }
-            reader.onerror = function () { reject(new Error(t('无法读取图片，请重新选择'))) }
-            reader.readAsDataURL(file)
-          })
-          await new Promise(function (resolve, reject) {
-            var img = new Image()
-            img.onload = resolve
-            img.onerror = function () { reject(new Error(t('图片无法解码，请选择其他图片'))) }
-            img.src = data
-          })
+          var display = await imageDisplayBlob(file, 2560, 4 * 1024 * 1024)
+          if (token !== selection.current) return
+          var data = await imageDataURL(display)
           if (token === selection.current) props.save('backgroundImage', data)
         } catch (error) { if (token === selection.current) props.error(error.message) }
         finally { if (token === selection.current) setBusy(false) }
       }
-      return h('section', { className: 'dshAppearance__background', 'aria-label': t('背景图片') },
-        h('h3', null, t('背景图片')),
+      return h('div', { className: 'dshAppearance__background' },
         h('input', { ref: input, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, onChange: choose }),
         h('div', { className: 'dshAppearance__backgroundActions' },
           h('button', { type: 'button', disabled: busy, onClick: function () { input.current.click() } }, busy ? t('正在读取…') : state.backgroundImage ? t('更换图片') : t('选择图片')),
           h('button', { type: 'button', disabled: !state.backgroundImage && !busy, onClick: function () { selection.current++; setBusy(false); props.save('backgroundImage', '') } }, t('移除图片')),
           h('span', null, t('PNG / JPG / WebP / GIF，最大 5 MB'))),
-        state.backgroundImage ? h('img', { className: 'dshAppearance__backgroundPreview', src: state.backgroundImage, alt: t('当前背景图片预览') }) : null,
+        state.backgroundPreview ? h('img', { className: 'dshAppearance__backgroundPreview', src: state.backgroundPreview, decoding: 'async', loading: 'lazy', alt: t('当前背景图片预览') }) : null,
         state.backgroundError ? h('p', { role: 'alert' }, state.backgroundError) : null,
         slider(t('图片总透明度'), 'backgroundTransparency', !state.backgroundImage),
         slider(t('图片模糊程度'), 'backgroundBlur', !state.backgroundImage),
@@ -1261,23 +1405,15 @@ var React = require('react')
           fontFamilies: snapshot.fontFamilies,
         })
 
-        return h(
-          'div',
-          {
-            // The overlay's scope for this section's own controls. The section is
-            // rendered by this plugin, so its class names are ours to choose — and
-            // `theme.css` needs one stable hook for all three controls rather than
-            // three separate rules keyed on inline styles.
-            className: 'dshAppearance',
-            style: {
-              display: 'flex',
-              flexDirection: 'column',
-              padding: '0 0 8px',
-              maxWidth: '640px',
-            },
-          },
+        function card(title, ...rows) {
+          return h('section', { 'aria-label': title },
+            h('h2', null, title),
+            h('div', { className: 'dshAppearance__card' }, ...rows))
+        }
+
+        const appearance = card(t('外观'),
           AppearanceRow && props.t && snapshot
-            ? h('div', { role: 'group', 'aria-label': t('主题') },
+            ? h('div', { className: 'dshAppearance__theme', role: 'group', 'aria-label': t('主题') },
                 h(AppearanceRow, { t: props.t, useStore: useTheme, setTheme: deps.setTheme }))
             : h(OptionGroup, {
                 title: t('主题'),
@@ -1301,57 +1437,60 @@ var React = require('react')
             options: COLOR_SCHEME_OPTIONS,
             value: state.colorScheme,
             onChange: deps.setColorScheme,
+            error: state.colorSchemeError,
             compact: true,
             colorSchemes: true,
           }),
-          state.colorSchemeError ? h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, state.colorSchemeError) : null,
-          h(OptionGroup, {
-            title: t('输入框/面板效果'),
-            options: COMPOSER_MATERIAL_OPTIONS,
-            value: state.composerMaterial,
-            onChange: deps.setComposerMaterial,
-            compact: true,
-            control: h(ComposerMaterialSlider, { key: state.composerMaterial, state: state,
-              preview: deps.previewComposerSetting, save: deps.saveComposerSetting }),
-          }),
-          state.composerMaterialError ? h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, state.composerMaterialError) : null,
-          h(OptionGroup, {
-            title: t('Dialog 效果'),
-            options: COMPOSER_MATERIAL_OPTIONS,
-            value: state.dialogMaterial,
-            onChange: deps.setDialogMaterial,
-            compact: true,
-            control: h(ComposerMaterialSlider, { key: state.dialogMaterial, state: state, surface: MATERIAL_SURFACES[1],
-              preview: deps.previewComposerSetting, save: deps.saveComposerSetting }),
-          }),
-          state.dialogMaterialError ? h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, state.dialogMaterialError) : null,
-          h(OptionGroup, {
-            title: t('弹出层效果'),
-            options: COMPOSER_MATERIAL_OPTIONS,
-            value: state.popupMaterial,
-            onChange: deps.setPopupMaterial,
-            compact: true,
-            control: h(ComposerMaterialSlider, { key: state.popupMaterial, state: state, surface: MATERIAL_SURFACES[2],
-              preview: deps.previewComposerSetting, save: deps.saveComposerSetting }),
-          }),
-          state.popupMaterialError ? h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, state.popupMaterialError) : null,
-          h(OptionGroup, {
-            title: t('推理等级控件'),
-            options: REASONING_CONTROL_OPTIONS, value: state.reasoningControl, onChange: deps.setReasoningControl, compact: true,
-          }),
-          state.reasoningControlError ? h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, state.reasoningControlError) : null,
-          h(BackgroundSettings, { state: state, preview: deps.previewBackground, save: deps.saveBackground, error: deps.backgroundError }),
           h(OptionGroup, {
             title: t('动画'),
             note: t('控制界面过渡与悬停效果；关闭后所有动画停止'),
             options: ANIMATION_OPTIONS,
             value: state.animation,
-            onChange: function (next) {
-              deps.setAnimation(next)
-            },
+            onChange: deps.setAnimation,
             compact: true,
           }),
+          h(OptionGroup, {
+            title: t('推理等级控件'),
+            options: REASONING_CONTROL_OPTIONS, value: state.reasoningControl, onChange: deps.setReasoningControl, compact: true,
+            error: state.reasoningControlError,
+          }),
         )
+        const effects = card(t('界面效果'),
+          h(OptionGroup, {
+            title: t('输入框/面板效果'),
+            options: COMPOSER_MATERIAL_OPTIONS,
+            value: state.composerMaterial,
+            onChange: deps.setComposerMaterial,
+            error: state.composerMaterialError,
+            compact: true,
+            control: h(ComposerMaterialSlider, { key: state.composerMaterial, state: state,
+              preview: deps.previewComposerSetting, save: deps.saveComposerSetting }),
+          }),
+          h(OptionGroup, {
+            title: t('Dialog 效果'),
+            options: COMPOSER_MATERIAL_OPTIONS,
+            value: state.dialogMaterial,
+            onChange: deps.setDialogMaterial,
+            error: state.dialogMaterialError,
+            compact: true,
+            control: h(ComposerMaterialSlider, { key: state.dialogMaterial, state: state, surface: MATERIAL_SURFACES[1],
+              preview: deps.previewComposerSetting, save: deps.saveComposerSetting }),
+          }),
+          h(OptionGroup, {
+            title: t('弹出层效果'),
+            options: COMPOSER_MATERIAL_OPTIONS,
+            value: state.popupMaterial,
+            onChange: deps.setPopupMaterial,
+            error: state.popupMaterialError,
+            compact: true,
+            control: h(ComposerMaterialSlider, { key: state.popupMaterial, state: state, surface: MATERIAL_SURFACES[2],
+              preview: deps.previewComposerSetting, save: deps.saveComposerSetting }),
+          }),
+        )
+        const background = card(t('背景图片'),
+          h(BackgroundSettings, { state: state, preview: deps.previewBackground, save: deps.saveBackground, error: deps.backgroundError }),
+        )
+        return h('div', { className: 'dshAppearance' }, appearance, effects, background)
       }
     }
 
@@ -1360,30 +1499,73 @@ var React = require('react')
      *
      * @param ctx - the client root context.
      */
-    // Keep native React instances and searchable text resident, while excluding
-    // distant transcript bodies from layout. A normal `display:none` would make
-    // history unsearchable; until-found lets Chromium reveal it before scrolling.
+    // Retire distant, settled bodies instead of retaining their syntax trees and
+    // DOM. Anchors and plain searchable text stay resident; streaming, selected,
+    // focused and explicitly interacted-with bodies keep their native state.
     function bindTranscriptViewport(ctx) {
       if (!window.IntersectionObserver || !window.ResizeObserver || !('onbeforematch' in document.documentElement)
         || typeof ctx.slots.entries !== 'function') return
       var slot = 'conversation.chat.node'
+      // Keep only geometry across session switches, never React trees or message
+      // payloads. Measurements are hints until the body is visible again.
+      var measurements = new Map()
+      function remember(state) {
+        if (!state.cacheKey || !state.measured) return
+        measurements.delete(state.cacheKey)
+        measurements.set(state.cacheKey, { height: state.height, width: state.width })
+        if (measurements.size > 2048) measurements.delete(measurements.keys().next().value)
+      }
+      function preview(data, part) {
+        if (!Array.isArray(data?.blocks)) return null
+        var text = [], height = 0
+        for (var block of data.blocks) {
+          if (part === 'reasoning' && block.kind !== 'reasoning' || part === 'response' && block.kind === 'reasoning') continue
+          if (block.kind === 'text' || block.kind === 'reasoning') {
+            if (typeof block.text !== 'string') return null
+            text.push(block.text)
+            height += block.kind === 'reasoning' ? 32
+              : 24 * Math.max(1, Math.ceil(block.text.length / 80) + (block.text.match(/\n/g)?.length || 0)) + 16
+          } else if (block.kind === 'image') {
+            text.push(block.attachment?.name || '')
+            height += 240
+          } else if (block.kind !== 'tool-call') return null
+        }
+        return text.length ? { text: text.join('\n'), height: Math.max(24, height) } : null
+      }
       ctx.slots.inject(slot, function () {
-        var states = new Map(), mounted = new Map(), wrappers = new Set(), syncing = false
-        function reveal(node) { node.removeAttribute('hidden') }
+        var states = new Map(), mounted = new Map(), wrappers = new Set(), syncing = false, searching = false
+        var flush = function (fn) { fn() }
+        try { flush = require('react-dom').flushSync || flush } catch (_) {}
+        function reveal(state) {
+          if (!state.resident) { state.resident = true; state.measured = false; state.render(true) }
+        }
         function reconcile(node, state) {
-          if (!node.isConnected || !state.height) return
-          var selection = window.getSelection()
-          var selected = selection && !selection.isCollapsed && selection.rangeCount
-            && selection.getRangeAt(0).intersectsNode(node)
-          if (state.visible || selected || node.contains(document.activeElement)) { reveal(node); return }
-          node.style.containIntrinsicBlockSize = state.height + 'px'
-          if (!node.hasAttribute('hidden')) node.setAttribute('hidden', 'until-found')
+          if (!node.isConnected) return
+          // Selection access can flush layout in Chromium. Never query it once
+          // per body during a React commit; selectionchange updates this flag.
+          if (state.visible || searching || state.selected || state.pinned || !state.evictable || node.contains(document.activeElement)) {
+            reveal(state); return
+          }
+          if (state.resident && state.measured && state.height > 0) {
+            state.text = node.textContent
+            remember(state)
+            state.resident = false
+            state.render(false)
+          }
         }
         var sizes = new ResizeObserver(function (entries) {
           entries.forEach(function (entry) {
             var state = states.get(entry.target)
-            if (!state || entry.target.hasAttribute('hidden')) return
-            if (entry.contentRect.height > 0) state.height = entry.contentRect.height
+            if (!state) return
+            // Resizing a window must not rehydrate every offscreen message.
+            // The observer measures its new width when it next becomes visible.
+            if (!state.resident) return
+            state.width = entry.contentRect.width
+            if (entry.contentRect.height > 0) {
+              state.height = entry.contentRect.height
+              state.measured = true
+              remember(state)
+            }
             reconcile(entry.target, state)
           })
         })
@@ -1394,17 +1576,48 @@ var React = require('react')
             state.visible = entry.isIntersecting
             reconcile(entry.target, state)
           })
-        }, { rootMargin: '400px 0px' })
-        function attach(node) {
-          states.set(node, { visible: true, height: 0 })
-          // Native find-in-page removes until-found after this event; keep the
-          // wrapper visible until the resulting intersection notification.
-          function found() { states.get(node).visible = true; reveal(node) }
-          node.addEventListener('beforematch', found)
+        }, { rootMargin: '800px 0px' })
+        function search(on) {
+          searching = on
+          flush(function () { states.forEach(function (state, node) { reconcile(node, state) }) })
+        }
+        function keydown(event) {
+          if (event.key === 'F3' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) search(true)
+          // Native select-all/copy must include rich historical content too.
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a'
+            && !event.target.closest?.('input, textarea, [contenteditable="true"]')) search(true)
+          if (event.key === 'Escape') search(false)
+        }
+        function resume(event) {
+          if (!event.target.closest?.('[data-dsh-chat-viewport]')) search(false)
+        }
+        function selectionChanged() {
+          var selection = window.getSelection()
+          var range = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
+          var restore = range?.cloneRange(), changed = false
+          flush(function () {
+            states.forEach(function (state, node) {
+              state.selected = !!range && range.intersectsNode(node)
+              if (!state.resident && state.selected) { changed = true; reveal(state) }
+              else reconcile(node, state)
+            })
+          })
+          if (changed) { selection.removeAllRanges(); selection.addRange(restore) }
+        }
+        function attach(node, state) {
+          states.set(node, state)
+          function found() { search(true) }
+          // User-controlled disclosures/editors must not lose their local state.
+          function pin() { state.pinned = true }
+          node.addEventListener('beforematch', found, true)
+          node.addEventListener('pointerdown', pin, true)
+          node.addEventListener('keydown', pin, true)
           sizes.observe(node); visibility.observe(node)
           return function () {
             sizes.unobserve(node); visibility.unobserve(node); states.delete(node)
-            node.removeEventListener('beforematch', found); reveal(node)
+            node.removeEventListener('beforematch', found, true)
+            node.removeEventListener('pointerdown', pin, true)
+            node.removeEventListener('keydown', pin, true)
           }
         }
         function sync() {
@@ -1422,8 +1635,42 @@ var React = require('react')
               var delegate = window.__DSH_SLOT_CHILDREN__?.(React, ctx.slots, entry, 'desktop.viewport.' + key)
               function ViewportBody(props) {
                 var root = React.useRef(null)
-                return React.createElement('div', { ref: root, 'data-dsh-chat-viewport': '', style: { display: 'flow-root', contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 80px' } },
-                  React.createElement(delegate ? delegate.component : entry.component, props))
+                var data = props.node?.data
+                var settled = props.node?.kind === 'assistant-step' && data?.status !== 'running'
+                  && (!!data?.finalNode || ['completed', 'complete', 'done', 'interrupted', 'stopped', 'failed'].includes(data?.status))
+                var summary = React.useMemo(function () { return settled ? preview(data, props.groupPart) : null }, [data?.blocks, props.groupPart, settled])
+                var rendered = React.useState(function () { return !summary || searching }), resident = rendered[0]
+                var state = React.useRef(null)
+                var cacheKey = props.sessionId == null || (props.node?.key ?? props.node?.id) == null ? null
+                  : JSON.stringify([props.sessionId, props.node.key ?? props.node.id, props.groupPart, !!props.turnProcess?.open])
+                if (!state.current) {
+                  var cached = measurements.get(cacheKey)
+                  state.current = { visible: false, height: cached?.height || summary?.height || 0, width: cached?.width || 0,
+                    resident: resident, measured: false, text: summary?.text || '', pinned: false, render: rendered[1], cacheKey: cacheKey }
+                }
+                state.current.cacheKey = cacheKey
+                if (state.current.summary !== summary) {
+                  state.current.summary = summary
+                  if (summary) state.current.text = summary.text
+                }
+                // Unknown third-party block formats retain their native renderer.
+                state.current.evictable = settled && !!summary
+                React.useLayoutEffect(function () { return attach(root.current, state.current) }, [])
+                React.useLayoutEffect(function () {
+                  if (!summary) reveal(state.current)
+                  if (resident) {
+                    // Re-observe even if the restored body exactly matches its
+                    // placeholder: ResizeObserver otherwise emits no new size.
+                    state.current.measured = false
+                    sizes.unobserve(root.current); sizes.observe(root.current)
+                  }
+                  reconcile(root.current, state.current)
+                }, [summary, settled, resident])
+                return React.createElement('div', { ref: root, 'data-dsh-chat-viewport': resident ? 'resident' : 'placeholder',
+                  style: { display: 'flow-root',
+                    minHeight: resident ? undefined : state.current.height + 'px' } },
+                  resident ? React.createElement(delegate ? delegate.component : entry.component, props)
+                    : React.createElement('div', { hidden: 'until-found', style: { whiteSpace: 'pre-wrap' } }, state.current.text))
               }
               ViewportBody.__dshTranscriptViewport = true
               wrappers.add(ViewportBody)
@@ -1438,10 +1685,16 @@ var React = require('react')
           } finally { syncing = false }
         }
         var off = ctx.slots.subscribe(slot, sync)
+        document.addEventListener('keydown', keydown, true)
+        document.addEventListener('pointerdown', resume, true)
+        document.addEventListener('selectionchange', selectionChanged)
         sync()
         return function () {
           off(); sizes.disconnect(); visibility.disconnect()
-          states.forEach(function (_, node) { reveal(node) }); states.clear()
+          document.removeEventListener('keydown', keydown, true)
+          document.removeEventListener('pointerdown', resume, true)
+          document.removeEventListener('selectionchange', selectionChanged)
+          states.clear()
           mounted.forEach(function (value) { value.remove() }); mounted.clear(); wrappers.clear()
         }
       })
@@ -1501,6 +1754,46 @@ var React = require('react')
       })
     }
 
+    // Let navigation paint before React builds the transcript. The native factory
+    // still owns the composer, scroll restoration and all session-specific slots.
+    function ConversationBody({ sessionId, useSession, useSessions, children }) {
+      const blank = useSessions(list => list.byId[sessionId]?.blank)
+      const status = useSession(session => session?.removed ? 'removed' : session?.openState)
+      const opening = status === 'cold' || status === 'loading'
+      const [view, setView] = React.useState({ sessionId: undefined, pending: false })
+      if (view.sessionId !== sessionId) {
+        // Preserve the editor when a blank workspace adopts its first session.
+        // Snapshot restoration needs the native scrollport on its first frame.
+        const pending = sessionId != null && blank !== true && (opening || status === 'open') &&
+          !window.__DSH_UI_STATE__?.isConnectionSuspended?.()
+        setView({ sessionId, pending })
+      }
+      const painted = React.useRef(null)
+      React.useLayoutEffect(() => {
+        if (!view.pending) return
+        function reveal() {
+          // A newer selection, including a rapid A → B → A, supersedes this work.
+          React.startTransition(() => setView(current => current === view ? { ...view, pending: false } : current))
+        }
+        // Overlap the first paint with the history request. Cached sessions
+        // must yield a frame too, but slow ones can render as soon as they open.
+        if (painted.current === view) {
+          if (!opening) reveal()
+          return
+        }
+        let frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            painted.current = view
+            if (!opening) reveal()
+          })
+        })
+        return () => cancelAnimationFrame(frame)
+      }, [view, opening])
+      if (!view.pending || (!opening && status !== 'open')) return children
+      return h('div', { className: 'dshSessionLoading', role: 'status', 'data-dsh-session-loading': sessionId,
+        'data-conversation-region': 'chat' }, t('正在加载会话…'))
+    }
+
     /** Keep the split conversation header resident while its session slots rebind. */
     function bindResidentConversationHeader(ctx) {
       const host = ctx.slots.hostFace?.()
@@ -1551,7 +1844,18 @@ var React = require('react')
           }
           return h(Component, { ...props, useSession: useHeaderSession })
         }
-        const Header = entry.children?.[sessionHeader] ? ConversationHeaderWhileLoading : Component
+        function ConversationShell(props) {
+          function renderFactorySlot(name, input, options) {
+            const body = props.renderFactorySlot(name, input, options)
+            if (name !== 'conversation.content' || input.variant !== 'main') return body
+            return h(ConversationBody, { sessionId: props.sessionId, useSession: props.useSession,
+              useSessions: props.useSessions }, body)
+          }
+          return h(Component, { ...props, renderFactorySlot })
+        }
+        const Header = entry.children?.[sessionHeader] ? ConversationHeaderWhileLoading
+          : entry.children?.['conversation.header'] && !document.documentElement.hasAttribute('data-dsh-browser')
+            ? ConversationShell : Component
         const wrapped = { ...entry, store: undefined, inject: undefined, component: function ResidentHeaderEntry(props) {
           hook(native.scopeRevision)()
           const binding = hook(native.scope('session')?.current)()
@@ -1992,7 +2296,7 @@ var React = require('react')
               'aria-label': tab.title, 'aria-current': tab.id === active ? 'true' : undefined,
               'aria-haspopup': 'menu', 'aria-expanded': menu?.id === tab.id,
               onPointerDown: beginDrag,
-              onClick: () => { if (tab.id !== active) child.uiWorkspace.openSession(tab.id) },
+              onClick: () => { if (tab.id !== selectedSessionId(list.getSnapshot())) child.uiWorkspace.openSession(tab.id) },
               onContextMenu: event => openMenu(event, tab.id, event.clientX === 0 && event.clientY === 0),
               onKeyDown: event => {
                 if (event.key === 'Escape' && drag.current?.frame) {
@@ -2628,8 +2932,7 @@ var React = require('react')
       })
     }
 
-    function apply(ctx) {
-      const navigation = createStore({ ...sessionNavigationSettings(), ready: false })
+    function bindDesktop(ctx, navigation) {
       bindTerminalGuide(ctx)
       bindSettingsLauncher(ctx)
       bindTranscriptViewport(ctx)
@@ -2638,16 +2941,21 @@ var React = require('react')
       bindSessionTabs(ctx, navigation)
       bindSidebarTabMenu(ctx)
       bindMarkdownImageMenu(ctx)
+      ctx.effect(bindImagePreviews, 'desktop image previews')
       if (Tooltip) {
         var TriggerMenuTooltips = createTriggerMenuTooltips()
         ctx.slots.inject('shell.overlay', function () {
           return ctx.slots.register({ name: 'shell.overlay', id: 'desktop-trigger-tooltips' }, TriggerMenuTooltips)
         })
       }
+    }
+
+    function apply(ctx) {
+      const navigation = createStore({ ...sessionNavigationSettings(), ready: false })
+      const mode = window.__DSH_UI_MODE__
+      if (mode) ctx.effect(() => mode.mount(ctx, inject, child => bindDesktop(child, navigation)), 'desktop UI contributions')
+      else bindDesktop(ctx, navigation)
       ctx.inject(['configForms'], function (child) {
-        // Settings still owns the same device preference if the title bar's
-        // client contribution is temporarily unmounted or reloaded.
-        window.__DSH_REMOTE_THEME__?.bind(child, child.configForms.get('ui-theme'))
         applySettings(child, child.configForms.get('desktop-appearance'), navigation)
       })
       ctx.inject(['settingsScope'], function (child) {
@@ -2854,8 +3162,15 @@ var React = require('react')
       var materialVersions = {}
       var materialQueued = {}
       var materialDisposed = false
+      function clearComposerSettings() {
+        MATERIAL_SURFACES.forEach(function (surface) {
+          document.documentElement.removeAttribute(surface.attribute)
+          Object.values(surface.tuning).forEach(function (control) { document.body.style.removeProperty(control.variable) })
+        })
+      }
       function applyComposerSettings() {
         if (materialDisposed) return
+        if (document.documentElement.getAttribute(MODE_ATTRIBUTE) === VANILLA) return
         store.update(Object.assign(composerSettings(loadedSection()), materialDrafts))
         var state = store.getState()
         MATERIAL_SURFACES.forEach(function (surface) {
@@ -2911,10 +3226,7 @@ var React = require('react')
         return function () {
           materialDisposed = true
           dispose()
-          MATERIAL_SURFACES.forEach(function (surface) {
-            document.documentElement.removeAttribute(surface.attribute)
-            Object.values(surface.tuning).forEach(function (control) { document.body.style.removeProperty(control.variable) })
-          })
+          clearComposerSettings()
         }
       }, 'desktop-appearance: composer material')
 
@@ -3005,7 +3317,7 @@ var React = require('react')
         var previous = store.getState().fontSizeOverride
         if (previous !== wanted) store.update({ fontSizeOverride: wanted })
         if (isFontSizeOverride(wanted)) assertFontSize()
-        else if (isFontSizeOverride(previous)) withdrawFontSize()
+        else if (currentUiMode !== VANILLA && isFontSizeOverride(previous)) withdrawFontSize()
       }
 
       /**
@@ -3077,8 +3389,26 @@ var React = require('react')
       var backgroundImageApplied
       var backgroundObjectUrl = ''
       var backgroundRequest = 0
+      function clearBackground() {
+        backgroundRequest++
+        backgroundImageApplied = undefined
+        if (backgroundObjectUrl) URL.revokeObjectURL(backgroundObjectUrl)
+        backgroundObjectUrl = ''
+        store.update({ backgroundPreview: '' })
+        BACKGROUND_REGIONS.forEach(function (region) {
+          BACKGROUND_TARGETS[region[0]].forEach(function (target) {
+            document.documentElement.removeAttribute('data-dsh-background-' + target)
+            document.body.style.removeProperty('--dsh-background-' + target + '-opacity')
+          })
+        })
+        document.body.style.removeProperty('--dsh-background-image-opacity')
+        document.body.style.removeProperty('--dsh-background-navigation-opacity')
+        document.body.style.removeProperty('--dsh-background-blur')
+        document.documentElement.removeAttribute('data-dsh-background-blur')
+        document.body.style.removeProperty('--dsh-background-image')
+      }
       function applyBackground() {
-        if (backgroundDisposed) return
+        if (backgroundDisposed || document.documentElement.getAttribute(MODE_ATTRIBUTE) === VANILLA) return
         var state = store.getState()
         var root = document.documentElement
         if (backgroundImageApplied !== state.backgroundImage) {
@@ -3088,25 +3418,28 @@ var React = require('react')
             if (backgroundObjectUrl) URL.revokeObjectURL(backgroundObjectUrl)
             backgroundObjectUrl = ''
             document.body.style.setProperty('--dsh-background-image', 'none')
+            store.update({ backgroundPreview: '' })
           } else {
             // Chromium rejects very large custom-property values. Persist the
             // portable data URL, but paint using a short, per-page blob URL.
             var candidate = ''
             var source = state.backgroundImage
-            Promise.resolve().then(function () {
-              var comma = source.indexOf(',')
-              var binary = atob(source.slice(comma + 1))
-              var bytes = Uint8Array.from(binary, function (char) { return char.charCodeAt(0) })
-              candidate = URL.createObjectURL(new Blob([bytes], { type: source.slice(5, comma).split(';')[0] }))
+            Promise.resolve().then(async function () {
+              if (backgroundDisposed || request !== backgroundRequest) return
+              var display = await imageDisplayBlob(imageDataBlob(source), 2560, 4 * 1024 * 1024)
+              if (backgroundDisposed || request !== backgroundRequest) return
+              candidate = URL.createObjectURL(display)
               var probe = new Image()
               probe.src = candidate
               return probe.decode()
             }).then(function () {
+              if (!candidate) return
               if (backgroundDisposed || request !== backgroundRequest) { URL.revokeObjectURL(candidate); return }
               var previous = backgroundObjectUrl
               backgroundObjectUrl = candidate
               document.body.style.setProperty('--dsh-background-image', 'url(' + JSON.stringify(candidate) + ')')
               if (previous) URL.revokeObjectURL(previous)
+              store.update({ backgroundPreview: candidate })
               applyBackground()
             }).catch(function () {
               if (candidate) URL.revokeObjectURL(candidate)
@@ -3164,20 +3497,8 @@ var React = require('react')
         })
         return function () {
           backgroundDisposed = true
-          backgroundRequest++
-          if (backgroundObjectUrl) URL.revokeObjectURL(backgroundObjectUrl)
           dispose()
-          BACKGROUND_REGIONS.forEach(function (region) {
-            BACKGROUND_TARGETS[region[0]].forEach(function (target) {
-              document.documentElement.removeAttribute('data-dsh-background-' + target)
-              document.body.style.removeProperty('--dsh-background-' + target + '-opacity')
-            })
-          })
-          document.body.style.removeProperty('--dsh-background-image-opacity')
-          document.body.style.removeProperty('--dsh-background-navigation-opacity')
-          document.body.style.removeProperty('--dsh-background-blur')
-          document.documentElement.removeAttribute('data-dsh-background-blur')
-          document.body.style.removeProperty('--dsh-background-image')
+          clearBackground()
         }
       }, 'desktop-appearance: background preference')
 
@@ -3256,12 +3577,22 @@ var React = require('react')
        */
       var adoptUi = function (mode) {
         var applied = applyUiMode(mode)
+        var previous = currentUiMode
         currentUiMode = applied
-        // 原版 must not carry the plugin's own font size: an active override is
-        // overwritten with the runtime's value, so the frontend shows only what
-        // it would show unmodified. Returning to desktop re-asserts it.
-        if (applied === VANILLA) withdrawFontSize()
-        else assertFontSize()
+        var state = store.getState()
+        applyColorScheme(state.colorScheme)
+        applyAnimation(state.animation)
+        if (applied === VANILLA) {
+          if (previous === DESKTOP && state.ui !== VANILLA && isFontSizeOverride(state.fontSizeOverride)) withdrawFontSize()
+          clearComposerSettings()
+          clearBackground()
+        } else {
+          assertFontSize()
+          if (previous === VANILLA) {
+            applyComposerSettings()
+            applyBackground()
+          }
+        }
         syncSectionVisibility()
         announceUiMode(applied)
         return applied
@@ -3278,18 +3609,22 @@ var React = require('react')
        *
        * @param next - the requested mode.
        */
+      var uiWrite = 0, uiPending = false
       var setUi = function (next) {
         if (next !== DESKTOP && next !== VANILLA) return
+        var version = ++uiWrite
+        uiPending = true
         var applied = adoptUi(next)
         store.update({ ui: applied })
         try {
           var pending = scope.set('ui', applied)
-          if (pending && typeof pending.catch === 'function') {
-            pending.then(checkSaved).catch(function (error) {
-              ctx.logger?.warn?.('desktop-appearance: could not persist ui mode: ' + String(error))
-            })
-          }
+          Promise.resolve(pending).then(checkSaved).catch(function (error) {
+            ctx.logger?.warn?.('desktop-appearance: could not persist ui mode: ' + String(error))
+          }).finally(function () {
+            if (version === uiWrite) uiPending = false
+          })
         } catch (error) {
+          if (version === uiWrite) uiPending = false
           ctx.logger?.warn?.('desktop-appearance: could not persist ui mode: ' + String(error))
         }
       }
@@ -3314,7 +3649,9 @@ var React = require('react')
           // An unloaded scope reports no value, and must not be read as
           // "desktop": on a page the host pre-seeded with vanilla that would
           // switch the overlay back on. See {@link loadedSection}.
-          if (loadedSection() === undefined) return
+          // A pending write can first publish the previous snapshot. Avoid
+          // tearing down and remounting every UI contribution for that echo.
+          if (uiPending || loadedSection() === undefined) return
           var next = readUi()
           if (store.getState().ui === next) return
           adoptUi(next)
@@ -3326,7 +3663,6 @@ var React = require('react')
       // The mode attribute may already be set by the host half's head script;
       // re-asserting it here is what makes the two halves agree when the client
       // plugin loads into a page the host did not pre-seed.
-      applyAnimation(store.getState().animation)
       adoptUi(store.getState().ui)
       // The presenter's first apply may land after this module (load order is
       // the loader's, not ours) and would write the runtime's size over an

@@ -486,12 +486,22 @@ test('Appearance reuses both native rows and preserves the text override until a
   ctx.theme.setFontFamily = (role, family) => writes.push([role, family])
   loadBundle(document, recordingReact).apply(ctx)
   assert.equal(state.sections.get('appearance').locale, 'settings.theme')
-  const render = () => state.sectionComponent({ t: key => key }).children
-  const [group, fonts, palette] = render()
+  const renderCards = () => state.sectionComponent({ t: key => key }).children.map(section => {
+    const [heading, card] = section.children
+    assert.equal(card.props.className, 'dshAppearance__card')
+    return { title: heading.children[0], rows: card.children }
+  })
+  const cards = renderCards()
+  assert.deepEqual(cards.map(card => card.title), ['外观', '界面效果', '背景图片'])
+  const [appearance, effects, background] = cards
+  const [group, fonts, ...rowsInCard] = appearance.rows
   const theme = group.children[0]
   assert.equal(theme.type, AppearanceRow)
   assert.equal(fonts.type, FontSettingsGroup)
-  assert.equal(palette.props.title, '配色方案')
+  assert.deepEqual(rowsInCard.map(row => row.props.title), ['配色方案', '动画', '推理等级控件'])
+  assert.deepEqual(effects.rows.map(row => row.props.title), ['输入框/面板效果', 'Dialog 效果', '弹出层效果'])
+  assert.equal(background.rows.length, 1)
+  renderSection(() => background.rows[0], node => node.props?.className === 'dshAppearance__background')
   assert.equal(theme.props.useStore(s => s.preference), 'dark')
   assert.equal(fonts.props.useStore(s => s.fontSizes.text), 18)
   assert.equal(fonts.props.useStore(s => s.fontFamilies.code), 'Consolas')
@@ -503,7 +513,7 @@ test('Appearance reuses both native rows and preserves the text override until a
   assert.deepEqual(state.writes, [['fontSizeOverride', null]])
   assert.deepEqual(writes, [['theme', 'light'], ['code', 12], ['terminal', 'Cascadia Mono'], ['text', 19]])
   state.handlers.get('theme/change')({ ...snapshot, fontSizes: { ...snapshot.fontSizes, text: 19 } })
-  assert.equal(render()[1].props.useStore(s => s.fontSizes.text), 19)
+  assert.equal(renderCards()[0].rows[1].props.useStore(s => s.fontSizes.text), 19)
 })
 
 test('role-based theme snapshots keep the displayed content size in sync', () => {

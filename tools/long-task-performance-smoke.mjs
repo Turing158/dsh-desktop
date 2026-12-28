@@ -41,7 +41,10 @@ export async function apply(ctx) {
   const handle = await ctx.agents.create({ sessionId: 'session-long-task-performance', meta: { cwd: join(root, 'workspace') },
     agentOptions: { provider: 'long-task-smoke', model: 'scripted' },
     setup: async agentCtx => { await agentCtx.plugin(fsTools, {}).await() } })
-  await writeFile(join(root, 'ready.json'), JSON.stringify({ sessionId: handle.agent.id }))
+  const other = await ctx.agents.create({ sessionId: 'session-long-task-other', meta: { cwd: join(root, 'workspace') },
+    agentOptions: { provider: 'long-task-smoke', model: 'scripted' },
+    setup: async agentCtx => { await agentCtx.plugin(fsTools, {}).await() } })
+  await writeFile(join(root, 'ready.json'), JSON.stringify({ sessionId: handle.agent.id, otherId: other.agent.id }))
   const timer = setInterval(async () => {
     if (busy) return
     let request
@@ -50,9 +53,10 @@ export async function apply(ctx) {
     await unlink(join(root, 'request.json'))
     try {
       remaining = request.steps; delay = request.delay || 0
-      handle.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Run the isolated long-task performance fixture.' }] }))
-      await handle.agent.whenIdle()
-      await ctx.sessions.flush(handle.agent.session)
+      const active = request.sessionId === other.agent.id ? other : handle
+      active.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Run the isolated long-task performance fixture.' }] }))
+      await active.agent.whenIdle()
+      await ctx.sessions.flush(active.agent.session)
       await writeFile(join(root, 'result.json'), JSON.stringify({ sequence }))
     } catch (error) { await writeFile(join(root, 'result.json'), JSON.stringify({ error: error.stack })) }
     finally { busy = false }
@@ -95,13 +99,13 @@ async function main() {
     }
     throw Error('Timed out: ' + file + '\n' + output.slice(-4000))
   }
-  async function run(steps, delay = 0, settle = true) {
+  async function run(steps, delay = 0, settle = true, sessionId = 'session-long-task-performance') {
     await unlink(join(root, 'result.json')).catch(() => {})
-    await writeFile(join(root, 'request.json'), JSON.stringify({ steps, delay }))
+    await writeFile(join(root, 'request.json'), JSON.stringify({ steps, delay, sessionId }))
     const result = await waitFile('result.json')
     if (page && settle) {
       await page.getByText(`Step ${result.sequence - 1}: inspect`, { exact: false }).last().waitFor({ timeout: 120000 })
-      await page.waitForFunction(() => !__LONG_TASK_SMOKE__.sessions.binding('session-long-task-performance').session.getSnapshot().running)
+      await page.waitForFunction(id => !__LONG_TASK_SMOKE__.sessions.binding(id).session.getSnapshot().running, sessionId)
     }
     return result
   }
@@ -114,6 +118,7 @@ async function main() {
     const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'C:/Users/Turing_ICE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
     browser = await chromium.launch({ channel: 'msedge', headless: true })
     page = await browser.newPage({ viewport: { width: 1280, height: 850 } })
+    if (!process.env.PERF_REMOTE) await page.addInitScript(() => { window.__DSH_DESKTOP_BOOT_HOST__ = true })
     page.on('pageerror', error => report.errors.push(error.message))
     page.on('console', message => {
       if (message.type() !== 'error') return
@@ -193,7 +198,7 @@ async function main() {
     for (const name of ['继续', '我知道了', '稍后配置']) await page.removeLocatorHandler(page.getByRole('button', { name, exact: true }))
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Profiler.enable')
-    for (const size of [20, Number(process.env.PERF_STEPS || 300)]) {
+    for (const size of process.env.PERF_SWITCH_ONLY ? [] : [20, Number(process.env.PERF_STEPS || 300)]) {
       if (size > 20) await run(size - 20)
       await sleep(500)
       if (size > 20) await writeFile(join(root, 'seeded.html'), await page.content())
@@ -217,13 +222,101 @@ async function main() {
       console.log(JSON.stringify({ size, nodes: sample.nodes, heap: sample.heap, queries: sample.queries,
         frames: sample.frames, longTasks: sample.longTasks.length, observerMs: Math.round(sample.observers.reduce((sum, s) => sum + s.ms, 0)) }))
     }
-    assert.ok(report.samples[1].nodes > report.samples[0].nodes, 'native long transcript actually grew')
+    if (process.env.PERF_SWITCH_ONLY) await run(Number(process.env.PERF_STEPS || 80))
+    else assert.ok(report.samples[1].nodes > report.samples[0].nodes, 'native long transcript actually grew')
     const input = page.locator('[contenteditable="true"]').last()
     await input.fill('Draft survives the long task')
     assert.equal(await input.innerText(), 'Draft survives the long task')
+    // Exercise the actual session binding, node slots and scroll controller.
+    await run(30, 0, false, ready.otherId)
+    const desktop = !process.env.PERF_REMOTE && !process.env.PERF_NATIVE
+    report.switches = []
+    for (const id of [ready.otherId, ready.sessionId, ready.otherId, ready.sessionId]) {
+      await cdp.send('Profiler.start')
+      const source = desktop ? ['service', 'sidebar', 'tab', 'tab'][report.switches.length] : 'service'
+      await page.evaluate(({ id, source }) => {
+        const row = '[data-row-key="session:' + id + '"]'
+        const tab = '[data-dsh-session-tab="' + id + '"]'
+        __perf.reset()
+        window.__switchStarted = performance.now()
+        window.__feedback = {}
+        function sample() {
+          const now = performance.now() - __switchStarted
+          const loading = document.querySelector('[data-dsh-session-loading="' + id + '"]')
+          if (loading && __feedback.loadingMs === undefined) {
+            __feedback.loadingMs = now
+            __feedback.visible = loading.getBoundingClientRect().height > 0 && !!loading.textContent
+            __feedback.empty = !document.querySelector('[data-slot="main.conversation"] [data-conversation-content]')
+          }
+          if (loading && document.querySelector(tab + '[aria-current="true"]')) __feedback.tabMs ??= now
+          if (loading && document.querySelector(row + '[aria-selected="true"]')) __feedback.rowMs ??= now
+          if (!document.querySelector('[data-conversation-session="' + id + '"]') && now < 2000) requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+        if (source === 'service') __LONG_TASK_SMOKE__.uiWorkspace.openSession(id)
+        else document.querySelector(source === 'tab' ? tab : row).click()
+      }, { id, source })
+      await page.waitForFunction(id => {
+        const area = document.querySelector('[data-conversation-session="' + id + '"]')
+        return area && [...area.querySelectorAll('[data-dsh-chat-viewport="resident"]')].some(node => node.textContent.includes('Step '))
+      }, id)
+      const firstBodyMs = await page.evaluate(() => performance.now() - __switchStarted)
+      await sleep(350)
+      const { profile } = await cdp.send('Profiler.stop')
+      await writeFile(join(root, 'switch-' + report.switches.length + '.json'), JSON.stringify(profile))
+      const sample = await page.evaluate(() => ({ ...__perf.snapshot(), ...__feedback,
+        bodies: document.querySelectorAll('[data-dsh-chat-viewport]').length,
+        rich: document.querySelectorAll('[data-dsh-chat-viewport="resident"]').length,
+        tail: !!document.querySelector('[data-chat-following-tail]'),
+      }))
+      report.switches.push({ session: id, source, firstBodyMs, ...sample })
+      console.log({ source, bodies: sample.bodies, loadingMs: sample.loadingMs, firstBodyMs, longTasks: sample.longTasks })
+      if (desktop) {
+        assert.ok(sample.visible && sample.empty, 'loading replaces the old conversation before the new transcript mounts')
+        assert.ok(sample.rowMs < firstBodyMs && sample.tabMs < firstBodyMs, 'sidebar and tab selection paint during loading')
+        assert.equal(await page.locator('[data-dsh-session-loading]').count(), 0)
+      }
+      assert.ok(sample.bodies > 20, 'a long native session was loaded')
+      assert.ok(sample.rich < sample.bodies / 2, 'most historical rich bodies stay deferred')
+      assert.equal(sample.tail, true, 'switch preserves following-tail behavior')
+    }
+    assert.equal(await input.innerText(), 'Draft survives the long task', 'session revisit restores its composer draft')
+    report.checks.push('two native sessions switch repeatedly with bounded rich bodies, tail following and draft restoration')
+    if (desktop) {
+      await page.evaluate(async ({ sessionId, otherId }) => {
+        // A retained session already has its history. Even then, the first
+        // frame must let the user switch back before the transcript mounts.
+        const cached = __LONG_TASK_SMOKE__.sessions.retain(otherId, { source: 'switch-test' })
+        const select = id => document.querySelector('[data-dsh-session-tab="' + id + '"]').click()
+        try {
+          await cached.ready
+          select(otherId)
+          await new Promise(requestAnimationFrame)
+          if (!document.querySelector('[data-dsh-session-loading="' + otherId + '"]')) throw Error('expected pending navigation')
+          select(sessionId)
+        } finally { cached.release() }
+      }, ready)
+      await page.waitForFunction(id => document.querySelector('[data-conversation-session="' + id + '"] [data-dsh-chat-viewport="resident"]'), ready.sessionId)
+      assert.equal(await input.innerText(), 'Draft survives the long task')
+      assert.equal(await page.locator('[data-dsh-session-loading]').count(), 0)
+      report.checks.push('rapid tab reselection supersedes pending history without losing the draft')
+    }
+    await page.locator('[data-conversation-scroll]').evaluate(node => { node.scrollTop = 0 })
+    await page.waitForFunction(() => !document.querySelector('[data-chat-following-tail]'))
+    await sleep(250)
+    const reading = await page.locator('[data-conversation-scroll]').evaluate(node => node.scrollTop)
+    await page.evaluate(id => __LONG_TASK_SMOKE__.uiWorkspace.openSession(id), ready.otherId)
+    await page.waitForFunction(id => document.querySelector('[data-conversation-session="' + id + '"] [data-dsh-chat-viewport="resident"]'), ready.otherId)
+    await page.evaluate(id => __LONG_TASK_SMOKE__.uiWorkspace.openSession(id), ready.sessionId)
+    await page.waitForFunction(id => document.querySelector('[data-conversation-session="' + id + '"] [data-dsh-chat-viewport="resident"]'), ready.sessionId)
+    await sleep(350)
+    assert.ok(Math.abs(await page.locator('[data-conversation-scroll]').evaluate(node => node.scrollTop) - reading) < 3,
+      'session revisit restores the historical reading position')
+    report.checks.push('revisiting a session preserves its historical reading position')
     await page.screenshot({ path: join(root, 'long-task.png') })
     assert.deepEqual(report.errors, [])
-    report.checks.push('native streamed tools and text at 20 and 300 steps', 'composer remains editable', 'no browser errors')
+    report.checks.push(process.env.PERF_SWITCH_ONLY ? 'native history seeded for session switch regression'
+      : 'native streamed tools and text at 20 and ' + (process.env.PERF_STEPS || 300) + ' steps', 'composer remains editable', 'no browser errors')
   } catch (error) {
     report.error = error.stack
     await page?.screenshot({ path: join(root, 'failure.png') }).catch(() => {})

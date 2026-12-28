@@ -786,11 +786,12 @@ dependencies = [
 
 [[package]]
 name = "deepseek-harness-desktop"
-version = "1.2.2"
+version = "1.3.1"
 dependencies = [
  "aes-gcm",
  "argon2",
  "base64 0.22.1",
+ "futures-util",
  "if-addrs",
  "png 0.17.16",
  "qrcode",

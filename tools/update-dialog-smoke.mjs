@@ -45,9 +45,9 @@ try {
   await page.addInitScript(() => {
     window.updateCalls = []
     window.updateReplies = {}
-    window.__TAURI__ = { app: { getVersion: async () => '0.1.0' }, core: { invoke: async (command, args) => {
+    window.__TAURI__ = { app: { getVersion: async () => '0.1.0' }, core: { Channel: class {}, invoke: async (command, args) => {
       window.updateCalls.push({ command, args })
-      if (command === 'check_desktop_update' || command === 'check_dsh_update') {
+      if (command === 'check_desktop_update' || command === 'check_dsh_update' || command === 'download_desktop_update') {
         return new Promise((resolve, reject) => { window.updateReplies[command] = { resolve, reject } })
       }
       if (command === 'window_is_maximized') return false
@@ -75,6 +75,7 @@ try {
   const release = {
     current: '0.1.0', release: { version: '0.2.0', name: 'dsh-desktop v0.2.0', prerelease: false,
       publishedAt: '2026-10-08T02:00:00Z', updateAvailable: true,
+      download: { size: 10485760, sources: ['GitHub', 'gh-proxy.com', 'ghproxy.net'] },
       url: 'https://github.com/Turing158/dsh-desktop/releases/tag/v0.2.0',
       notes: '## 更新内容\n\n- 改进桌面体验与窗口交互。\n- 修复已知问题，提高运行稳定性。\n\n## 详细说明\n\n' + '- 支持 **Markdown** 更新说明和较长的内容。\n'.repeat(12) },
   }
@@ -115,11 +116,31 @@ try {
     }
   }
   pass('both tabs fit 375/768/1024/1440px in light and dark themes')
+  await dialog.getByRole('tab', { name: '软件更新' }).click()
+  const source = dialog.getByRole('combobox', { name: '下载源' })
+  assert.equal(await source.inputValue(), '')
+  assert.deepEqual(await source.locator('option').allTextContents(), ['自动测速', 'GitHub', 'gh-proxy.com', 'ghproxy.net'])
+  await dialog.getByRole('button', { name: '下载更新' }).click()
+  await dialog.getByText('正在测试下载速度…').waitFor()
+  await page.evaluate(() => {
+    const request = window.updateCalls.find(call => call.command === 'download_desktop_update')
+    request.args.onProgress.onmessage({ source: 'gh-proxy.com', received: 5242880, bytesPerSecond: 2097152 })
+  })
+  await dialog.getByText('gh-proxy.com', { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('progressbar').getAttribute('value'), '5242880')
+  await page.screenshot({ path: join(root, 'download.png') })
+  await page.evaluate(() => window.updateReplies.download_desktop_update.resolve('gh-proxy.com'))
+  await dialog.getByRole('button', { name: '安装并重启' }).waitFor()
+  await page.screenshot({ path: join(root, 'ready.png') })
+  pass('automatic source, transfer progress and install confirmation render at 375px')
   await page.setViewportSize({ width: 1280, height: 840 })
+  await dialog.getByRole('button', { name: '重新检测' }).click()
+  await page.evaluate(() => window.updateReplies.check_desktop_update.resolve({ current: '0.1.0', release: null }))
+  await dialog.getByText('暂无已发布版本').waitFor()
   await dialog.getByRole('button', { name: '关闭窗口', exact: true }).click()
   await page.getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('menuitem', { name: '检测更新...', exact: true }).click()
-  assert.equal(await page.evaluate(() => window.updateCalls.filter(call => /^check_(desktop|dsh)_update$/.test(call.command)).length), 4)
+  assert.equal(await page.evaluate(() => window.updateCalls.filter(call => /^check_(desktop|dsh)_update$/.test(call.command)).length), 5)
   await page.evaluate(() => {
     window.updateReplies.check_desktop_update.reject('GitHub 暂时限制了请求，请稍后重试。')
     window.updateReplies.check_dsh_update.resolve({ current: '0.1.7-rc.2', latest: '0.1.7-rc.2', preview: '0.1.7-rc.2' })

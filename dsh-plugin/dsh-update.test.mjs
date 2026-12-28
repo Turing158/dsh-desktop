@@ -10,6 +10,8 @@ const tags = { latest: '0.2.0-rc.2', preview: '0.2.1-alpha.2' }
 const desktopRelease = { current: '0.1.0', release: { version: '0.2.0', name: 'Desktop v0.2.0', notes: '## Changes\n- Fixes',
   publishedAt: '2026-10-05T14:59:05Z', prerelease: false, updateAvailable: true,
   url: 'https://github.com/Turing158/dsh-desktop/releases/tag/v0.2.0' } }
+const downloadable = { ...desktopRelease, release: { ...desktopRelease.release,
+  download: { sources: ['GitHub', 'gh-proxy.com', 'ghproxy.net'], size: 1048576 } } }
 
 function deferred() {
   let resolve, reject
@@ -36,7 +38,8 @@ test('snapshot provider permits version queries but keeps installation and exter
 // primitives and native IPC are stubs. Tests click its real handlers and await
 // controlled native responses, including repeated clicks before a rerender.
 function fixture({ check = async () => ({ current: tags.latest, ...tags }), install,
-  checkDesktop = async () => desktopRelease, openRelease, host = true, capture = async () => ({ page: { kind: 'dsh' } }),
+  checkDesktop = async () => desktopRelease, openRelease, downloadDesktop, cancelDesktop, installDesktop,
+  host = true, capture = async () => ({ page: { kind: 'dsh' } }),
   prepare, cancelCandidate, progress = async () => null, bridge = true,
   timers = { setTimeout, clearTimeout },
   nativeActivity = async () => false,
@@ -74,7 +77,7 @@ function fixture({ check = async () => ({ current: tags.latest, ...tags }), inst
     },
     getSelection: () => null,
     __ModuleLoader__: { load: entry => { factory = entry.factory } },
-    __TAURI__: host ? { core: { invoke: async (command, args) => {
+    __TAURI__: host ? { core: { Channel: class {}, invoke: async (command, args) => {
       calls.push({ command, args })
       if (command === 'check_dsh_update') return check?.()
       if (command === 'install_dsh_update') return install?.(args.channel, args.targetVersion)
@@ -84,6 +87,9 @@ function fixture({ check = async () => ({ current: tags.latest, ...tags }), inst
       if (command === 'dsh_update_progress') return progress()
       if (command === 'remote_status') return { frontendVersion: '0.1.5-rc.2' }
       if (command === 'check_desktop_update') return checkDesktop()
+      if (command === 'download_desktop_update') return downloadDesktop(args)
+      if (command === 'cancel_desktop_update') return cancelDesktop(args)
+      if (command === 'install_desktop_update') return installDesktop(args)
       if (command === 'open_desktop_release') return openRelease?.(args.url)
       return ''
     } } } : undefined,
@@ -491,6 +497,68 @@ test('release opening is explicit, exclusive and recovers from errors without lo
   assert.equal(f.status(), '发现新版本')
   assert.equal(f.button('前往下载').props.disabled, false)
   assert.ok(f.render().some(node => node.props.role === 'alert' && node.props.children.includes('browser unavailable')))
+})
+
+test('the desktop update downloads in-app with progress and installs only after confirmation', async () => {
+  const pending = deferred()
+  let attempts = 0
+  const f = fixture({ checkDesktop: async () => downloadable, downloadDesktop: () => pending.promise,
+    installDesktop: async () => { if (++attempts === 1) throw Error('dsh-update-sessions-running') } })
+  f.openDialog(); await flush()
+  const click = f.button('下载更新').props.onClick
+  click(); click()
+  const downloads = f.calls.filter(call => call.command === 'download_desktop_update')
+  assert.equal(downloads.length, 1)
+  const { args } = downloads[0]
+  assert.equal(args.source, null)
+  assert.equal(args.targetVersion, '0.2.0')
+  assert.equal(args.url, undefined)
+  assert.equal(f.status(), '正在测试下载速度…')
+  args.onProgress.onmessage({ source: 'ghproxy.net', received: 524288, bytesPerSecond: 1048576 })
+  assert.equal(f.status(), '正在下载更新…')
+  assert.equal(f.render().find(node => node.type === 'progress').props.value, 524288)
+  assert.ok(f.render().some(node => node.props.children.includes('ghproxy.net')))
+  f.closeDialog(); f.openDialog()
+  assert.equal(f.desktopCalls().length, 1)
+  pending.resolve('ghproxy.net'); await flush()
+  assert.equal(f.status(), '更新包已校验')
+  f.closeDialog(); f.openDialog()
+  assert.equal(f.desktopCalls().length, 1)
+  assert.equal(attempts, 0)
+  const install = f.button('安装并重启').props.onClick
+  install(); install(); await flush()
+  assert.equal(attempts, 1)
+  assert.ok(f.render().some(node => node.props.role === 'alert' && node.props.children.includes('会话正在运行，请在任务结束后安装更新。')))
+  f.button('安装并重启').props.onClick(); await flush()
+  assert.equal(attempts, 2)
+  assert.equal(f.status(), '正在保存会话并重启…')
+  assert.equal(f.calls.some(call => call.command === 'open_desktop_release'), false)
+})
+
+test('manual source selection, cancellation and retry retain the current release', async () => {
+  const pending = deferred()
+  let attempts = 0
+  const f = fixture({ checkDesktop: async () => downloadable,
+    downloadDesktop: async args => {
+      assert.equal(args.source, 'GitHub')
+      if (++attempts === 1) return pending.promise
+      throw Error('更新包校验失败，请更换下载源或重新检测。')
+    },
+    cancelDesktop: args => {
+      assert.equal(args.requestId, f.calls.find(call => call.command === 'download_desktop_update').args.requestId)
+      pending.reject('更新已取消。')
+    } })
+  f.openDialog(); await flush()
+  f.render().find(node => node.type === 'select').props.onChange({ target: { value: 'GitHub' } })
+  f.button('下载更新').props.onClick()
+  f.button('取消下载').props.onClick(); await flush()
+  assert.equal(f.status(), '发现新版本')
+  assert.equal(f.render().some(node => node.props.role === 'alert'), false)
+  f.button('下载更新').props.onClick(); await flush()
+  assert.equal(attempts, 2)
+  assert.ok(f.render().some(node => node.props.role === 'alert' && node.props.children.includes('更新包校验失败，请更换下载源或重新检测。')))
+  assert.equal(f.button('安装并重启'), undefined)
+  assert.equal(f.button('下载更新').props.disabled, false)
 })
 
 test('tabs support arrow and Home/End navigation with associated panels', async () => {

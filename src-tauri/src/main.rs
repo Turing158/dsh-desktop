@@ -114,6 +114,7 @@ fn main() {
         .manage(terminal::TerminalManager::default())
         .manage(dsh_update::UpdateManager::new(maintenance_coordinator.clone()))
         .manage(dsh_update::CandidateManager::default())
+        .manage(desktop_update::Updater::default())
         .manage(dsh_upgrade::ManagerState::default())
         .manage(diagnostics::Diagnostics::default())
         .manage(backup::RestoreManager::default())
@@ -148,6 +149,9 @@ fn main() {
                 dsh_update::prepare_dsh_candidate,
                 dsh_update::cancel_dsh_candidate,
                 desktop_update::check_desktop_update,
+                desktop_update::download_desktop_update,
+                desktop_update::cancel_desktop_update,
+                desktop_update::install_desktop_update,
                 desktop_update::open_desktop_release,
                 window_controls::window_start_drag,
                 window_controls::window_start_resize,
@@ -412,8 +416,10 @@ fn bind_main_events(window: &tauri::WebviewWindow, generation: u64) {
             tauri::WindowEvent::Moved(_)
             | tauri::WindowEvent::Resized(_)
             | tauri::WindowEvent::ScaleFactorChanged { .. } => {
-                ui_snapshot::record_geometry(window, generation)
+                ui_snapshot::record_geometry(window, generation);
+                webview::sync(app);
             }
+            tauri::WindowEvent::Focused(_) => webview::sync(app),
             tauri::WindowEvent::ThemeChanged(_) => {
                 apply_appearance(app);
                 apply_system_icon(app);

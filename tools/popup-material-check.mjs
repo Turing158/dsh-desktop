@@ -78,6 +78,9 @@ export async function checkPopupMaterials(page, { appearance, section, root, pas
     root.render(h(React.Fragment, null,
       h(ui.MenuSurface, fixture('menu', { role: 'menu' }), button('Menu item')),
       h(ui.MenuSurface, fixture('model', { role: 'group' }), h('div', { role: 'menu', 'data-popup-inner': '' }, button('Model'))),
+      h(ui.MenuSurface, fixture('workspace', { 'data-menu-popup': '' }),
+        h('div', { 'data-search-field': '' }, h('input', { role: 'searchbox', placeholder: 'Search workspaces' })),
+        h('div', { role: 'menu', 'data-popup-inner': '' }, button('Workspace'))),
       h(ui.MenuSurface, fixture('completion', { 'data-trigger-menu': '' }), h('div', { role: 'listbox', 'data-popup-inner': '' }, h('div', { role: 'option' }, 'Completion'))),
       h(ui.MenuSurface, fixture('jobs'), h('ul', null, h('li', null, 'Background task'))),
       h('div', fixture('select', { className: '_card_popupSmoke', style: { position: 'relative' } }), h('div', { role: 'listbox', 'data-popup-inner': '' }, h('div', { role: 'option' }, 'Select option'))),
@@ -88,7 +91,7 @@ export async function checkPopupMaterials(page, { appearance, section, root, pas
     window.__UNMOUNT_POPUP_FIXTURES__ = () => { root.unmount(); host.remove() }
   })
   await page.locator('[data-popup-fixture=menu]').waitFor()
-  const ids = ['menu', 'model', 'completion', 'jobs', 'select', 'dock', 'account']
+  const ids = ['menu', 'model', 'workspace', 'completion', 'jobs', 'select', 'dock', 'account']
   for (const dark of [false, true]) {
     await page.evaluate(dark => window.__SETTINGS_SMOKE__.configForms.get('ui-theme').set('preference', dark ? 'dark' : 'light'), dark)
     await page.waitForFunction(dark => document.body.hasAttribute('data-ds-dark-theme') === dark, dark)

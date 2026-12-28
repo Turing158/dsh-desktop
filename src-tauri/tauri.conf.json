@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "dsh desktop",
-  "version": "1.2.2",
+  "version": "1.3.1",
   "identifier": "com.deepseek.harness.desktop",
   "build": {
     "frontendDist": "ui",
@@ -54,7 +54,7 @@
       "../dsh-plugin/desktop-maintenance/capability-bridge.js": "dsh-plugin/desktop-maintenance/capability-bridge.js",
       "../dsh-plugin/compatibility/selectors.mjs": "dsh-plugin/compatibility/selectors.mjs",
       "../dsh-plugin/compatibility/compatibility-matrix.json": "dsh-plugin/compatibility/compatibility-matrix.json",
-      "../dsh-plugin/compatibility/forge-github.mjs": "dsh-plugin/compatibility/forge-github.mjs",
+      "../dsh-plugin/compatibility/forge-cli.mjs": "dsh-plugin/compatibility/forge-cli.mjs",
       "../dsh-plugin/desktop-notify.mjs": "dsh-plugin/desktop-notify.mjs",
       "../dsh-plugin/session-links.mjs": "dsh-plugin/session-links.mjs",
       "../dsh-plugin/session-links/index.js": "dsh-plugin/session-links/index.js",
@@ -101,6 +101,7 @@
       "../dsh-plugin/directory-picker/client.js": "dsh-plugin/directory-picker/client.js",
       "../dsh-plugin/ui-overlay/browser-compat.js": "dsh-plugin/ui-overlay/browser-compat.js",
       "../dsh-plugin/ui-overlay/slot-compat.js": "dsh-plugin/ui-overlay/slot-compat.js",
+      "../dsh-plugin/ui-overlay/ui-mode.js": "dsh-plugin/ui-overlay/ui-mode.js",
       "../dsh-plugin/ui-overlay/remote-theme.js": "dsh-plugin/ui-overlay/remote-theme.js",
       "../dsh-plugin/ui-overlay/color-schemes.mjs": "dsh-plugin/ui-overlay/color-schemes.mjs",
       "../dsh-plugin/ui-overlay/color-schemes.json": "dsh-plugin/ui-overlay/color-schemes.json",

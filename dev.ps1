@@ -174,7 +174,7 @@ try {
         if ($Web) {
             $env:DSH_DESKTOP_DSH_BIN = $dshBin
             $patch = Join-Path $root 'dsh-plugin\desktop-notify.patch.yml'
-            & node.exe --max-http-header-size=1048576 $dshBin web --patch $patch --host 127.0.0.1 --port $Port --no-open
+            & node.exe --max-http-header-size=1048576 --import ./dsh-plugin/plugin-control/prepare-boot.mjs $dshBin web --patch $patch --host 127.0.0.1 --port $Port --no-open
             exit $LASTEXITCODE
         }
 

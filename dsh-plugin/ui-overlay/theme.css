@@ -126,6 +126,28 @@ html:not([data-dsh-ui='vanilla']) body .dshConversationViewToggle > [data-view-l
   }
 }
 
+/* The session header remains interactive while the new transcript mounts. */
+html:not([data-dsh-ui='vanilla']) body .dshSessionLoading {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+}
+html:not([data-dsh-ui='vanilla']) body .dshSessionLoading::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 2px solid var(--dsw-alias-border-l3);
+  border-top-color: var(--dsh-ui-accent, currentColor);
+  border-radius: 50%;
+  animation: var(--dsh-loading-spin);
+}
+
 html body { --dsh-session-tabs: 1; }
 html body .dshSessionTabs { display: none; }
 html body .dshSessionTabs__menu { visibility: hidden; }
@@ -891,13 +913,13 @@ html:not([data-dsh-ui='vanilla']) body [data-menu-material] > [class*='_material
   display: none;
 }
 
-/* The model picker uses an outer group surface with a menu as its scroll area.
-   Paint the surface once; the inner menu must fill it without its own card. */
 html:not([data-dsh-ui='vanilla']) body [data-menu-material][role='group'] {
   min-width: min(240px, calc(100vw - 16px)) !important;
 }
 
-html:not([data-dsh-ui='vanilla']) body [data-menu-material][role='group'] > [role='menu'] {
+/* Model and workspace pickers put the search field beside the menu rows.
+   A second backdrop on the rows would cover the search field above them. */
+html:not([data-dsh-ui='vanilla']) body [data-menu-material]:is([role='group'], [data-menu-popup]) > [role='menu'] {
   width: 100% !important;
   max-width: 100% !important;
   max-height: none;
@@ -940,12 +962,12 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-popup-material='transparent'] body {
   --dsh-popup-shadow: none;
   --dsh-popup-filter: none;
 }
-/* Only actual floating surfaces: the model picker's inner menu/listbox is a
-   scroll area, while a nested submenu has its own backdrop. HoverCard exposes
+/* Only actual floating surfaces: a picker's inner menu/listbox is a scroll
+   area, while a nested submenu has its own backdrop. HoverCard exposes
    its fade variable even for compact cards. Explicit markers also let plugins
    opt in without class-name or position guesses. Keep modal masks untouched. */
 html:not([data-dsh-ui='vanilla']):is([data-dsh-popup-material='glass'], [data-dsh-popup-material='frosted'], [data-dsh-popup-material='transparent']) body :is(
-  [role='menu']:not([data-menu-material][role='group'] > [role='menu']),
+  [role='menu']:not([data-menu-material]:is([role='group'], [data-menu-popup]) > [role='menu']),
   [data-menu-material],
   [data-slot='conversation.session.header.actions'] ul[class*='_menu'][aria-label],
   [data-trigger-menu],
@@ -969,7 +991,7 @@ html:not([data-dsh-ui='vanilla']):is([data-dsh-popup-material='glass'], [data-ds
   color: var(--dsw-alias-label-primary);
 }
 html:not([data-dsh-ui='vanilla']):is([data-dsh-popup-material='glass'], [data-dsh-popup-material='frosted'], [data-dsh-popup-material='transparent']) body :is(
-  [role='menu']:not([data-menu-material][role='group'] > [role='menu']),
+  [role='menu']:not([data-menu-material]:is([role='group'], [data-menu-popup]) > [role='menu']),
   [data-menu-material],
   [data-slot='conversation.session.header.actions'] ul[class*='_menu'][aria-label],
   [data-trigger-menu],
@@ -1039,6 +1061,14 @@ html:not([data-dsh-ui='vanilla']) body [data-menu-material][role='group'] [data-
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
+}
+
+/* Layer the tint over the native sticky heading's backing while scrolling. */
+html:not([data-dsh-ui='vanilla']) body [data-menu-material][role='group'] [data-menu-group]:has(> [class*='_modelOption']) > [data-menu-group-heading] {
+  --dsh-model-group-tint: color-mix(in srgb, var(--dsh-menu-accent) 16%, transparent);
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm, 6px);
+  background-image: linear-gradient(var(--dsh-model-group-tint), var(--dsh-model-group-tint));
 }
 
 /* Searchable pickers stay compact within their available column. */
@@ -1700,7 +1730,7 @@ html:not([data-dsh-ui='vanilla']) body :where([data-sidebar-right-panel] [class*
 /* Small composited movement leaves the menu's anchor coordinates untouched.
    Keep the animation when the reasoning slider changes the menu role to group.
    No fill: transforms disappear after entering, including for fixed submenus. */
-html:not([data-dsh-ui='vanilla']) body :is([role='menu'], [data-dsh-reasoning-slider]):not([data-dsh-ghost], [data-dsh-ghost] *) {
+html:not([data-dsh-ui='vanilla']) body :is([role='menu'], [data-menu-popup], [data-dsh-reasoning-slider]):not([data-dsh-ghost], [data-dsh-ghost] *) {
   transform-origin: top left;
   animation: dsh-desktop-menu-in 160ms cubic-bezier(.2, .8, .2, 1);
 }
@@ -1804,6 +1834,19 @@ html body [data-dsh-ghost='layer'] [role='dialog'] {
 }
 @keyframes dsh-desktop-panel-out {
   to { opacity: 0; translate: 0 5px; scale: .99; }
+}
+
+/* Collapse the existing title track across the native compact breakpoint. */
+@media (width <= 767px) {
+  html:not([data-dsh-ui='vanilla']) body [data-session-panel-toggle] [class*='_collapse'][class$='_title'] {
+    display: grid;
+    grid-template-columns: 0fr;
+  }
+  html:not([data-dsh-ui='vanilla']) body [data-session-panel-toggle] [class*='_collapse'][class$='_title'] > span {
+    padding-inline-start: 0;
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 /* Keep the native animationend signal when the desktop switch suppresses
@@ -2157,6 +2200,11 @@ html:not([data-dsh-ui='vanilla']) body svg[viewBox='0 0 16 16']:has(> path[d^='M
     --dsh-session-panel-motion-duration: 0s;
   }
 
+  /* Restore the native timing shared by the grid tracks and digit widths. */
+  html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='on'] body [data-session-panel-toggle] {
+    --motion: 400ms cubic-bezier(.2, 0, 0, 1);
+  }
+
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body button,
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body a,
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body summary,
@@ -2179,12 +2227,14 @@ html:not([data-dsh-ui='vanilla']) body svg[viewBox='0 0 16 16']:has(> path[d^='M
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body .dshAppearance__selector,
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body [data-textpreview-path][data-path-label],
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body :where([data-document-zoom-frame]:has([data-image-preview])) [data-document-zoom-controls],
+  html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body [data-session-panel-toggle] *,
+  html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body [data-session-panel-toggle] *::before,
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body [contenteditable='true'] {
     transition: none;
   }
 
   html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body [role='alertdialog'],
-  html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body :is([role='menu'], [data-dsh-reasoning-slider]):not([data-dsh-ghost]) {
+  html:not([data-dsh-ui='vanilla']):not([data-dsh-desktop-animation='on']) body :is([role='menu'], [data-menu-popup], [data-dsh-reasoning-slider]):not([data-dsh-ghost]) {
     animation: none;
   }
 
@@ -2244,13 +2294,21 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body .dshApp
 html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body .dshAppearance__selector,
 html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [data-textpreview-path][data-path-label],
 html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body :where([data-document-zoom-frame]:has([data-image-preview])) [data-document-zoom-controls],
+html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [data-session-panel-toggle] *,
+html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [data-session-panel-toggle] *::before,
 html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [contenteditable='true'] {
   transition: none;
 }
 
 html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [role='alertdialog'],
-html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body :is([role='menu'], [data-dsh-reasoning-slider]):not([data-dsh-ghost]) {
+html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [data-session-panel-toggle] *,
+html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body :is([role='menu'], [data-menu-popup], [data-dsh-reasoning-slider]):not([data-dsh-ghost]) {
   animation: none;
+}
+
+/* The upstream border glow moves via the Web Animations API. */
+html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [data-session-panel-toggle] [class$='_glow'] > [data-active] {
+  display: none;
 }
 
 html:not([data-dsh-ui='vanilla'])[data-dsh-desktop-animation='off'] body [data-testid='todo-panel'] > div > ul:not([data-dsh-ghost]),
@@ -2420,7 +2478,7 @@ html:not([data-dsh-ui='vanilla']) body :where([role='dialog'] [class*='_navList'
 }
 
 html:not([data-dsh-ui='vanilla']) body [data-slot='settings.section']
-  :has(> [data-slot='settings.general.group'] > [data-slot-item] > [data-slot='settings.general.item']) {
+  :has(> [data-slot='settings.general.group']) {
   background: transparent;
 }
 
@@ -3386,7 +3444,21 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [class*='_sideb
      surface transparency paints identical colors on both navigation surfaces. */
   will-change: opacity;
 }
-/* The upstream bottom fade paints an opaque sidebar colour over the picture.
+/* Fade the scrollport into the sidebar's own paint so the wallpaper, tint,
+   and blur stay continuous through the bottom edge. */
+@supports (mask-image: none) or (-webkit-mask-image: none) {
+  html:not([data-dsh-ui='vanilla']) body [data-sidebar-scrollport] {
+    --dsh-sidebar-bottom-mask: linear-gradient(to top, transparent, rgb(0 0 0 / 10%) 7px,
+      rgb(0 0 0 / 50%) 14px, rgb(0 0 0 / 90%) 21px, #000 28px);
+    -webkit-mask-image: var(--dsh-sidebar-bottom-mask);
+    mask-image: var(--dsh-sidebar-bottom-mask);
+  }
+  html:not([data-dsh-ui='vanilla']) body [data-sidebar-scrollport] + [class$='_scrollFade'] {
+    display: none;
+  }
+}
+
+/* The legacy bottom fade paints an opaque sidebar colour over the picture.
    Fade only the scrolling rows (and their exit animations) so the photograph
    and its configured tint stay continuous at both edges of the list. */
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [data-slot='sidebar.workspaces'] [class*='_treeBody'] > [class*='_fade'] {
@@ -3412,7 +3484,7 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-left][data-dsh-desktop-ani
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [data-slot='sidebar.workspaces'] [class*='_treeBody'][data-dsh-workspace-scrolled] {
   --dsh-workspace-top-alpha: 0;
 }
-html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [data-slot='sidebar.workspaces'] [class*='_treeBody'] > :is(div[class*='_list'], [class*='_exits']) {
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-left] body [data-slot='sidebar.workspaces']:not([data-sidebar-scrollport] *) [class*='_treeBody'] > :is(div[class*='_list'], [class*='_exits']) {
   -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--dsh-workspace-top-alpha)), #000 24px, #000 calc(100% - 24px), transparent);
   mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--dsh-workspace-top-alpha)), #000 24px, #000 calc(100% - 24px), transparent);
 }
@@ -3527,6 +3599,7 @@ html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [class*='_cente
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [data-dsh-archive-panel],
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-chat] body [class*='_centerCol'] [class*='_composerSeat'],
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-sidebar-right-panel] :is([data-dockkit-pane], [data-dockkit-strip-chrome], [data-dockkit-tab-strip], [class*='_tabBody'], .dshTerminal, .dshTerminal__content),
+html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-sidebar-right-panel] [data-files-page] [data-files-navigator],
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body [data-dsh-terminal-dock] :is(.dshTerminal, .dshTerminal__content) {
   background: transparent;
 }
@@ -3546,9 +3619,34 @@ html:not([data-dsh-ui='vanilla']) body :is(
 html:not([data-dsh-ui='vanilla'])[data-dsh-background-right] body :is([data-sidebar-right-panel], [data-dsh-terminal-dock]) :is(.xterm-viewport, .xterm-scrollable-element) {
   background-color: transparent !important;
 }
-.dshAppearance { container-type: inline-size; }
-.dshAppearance__background { padding: 20px 0; border-bottom: 1px solid var(--dsw-alias-border-l3); }
-.dshAppearance__background h3 { font-size: 15px; margin: 0 0 8px; font-weight: 500; }
+.dshAppearance {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+}
+.dshAppearance > section > h2 { margin: 0 0 10px; font-size: 13px; font-weight: 500; line-height: 22px; }
+.dshAppearance__card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 16px;
+  border: .5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4));
+  border-radius: var(--dsh-ui-radius, var(--dsw-radius-xl));
+  background: transparent;
+}
+.dshAppearance__row:not(:last-child) { border-bottom: .5px solid var(--dsw-alias-border-l2); }
+.dshAppearance__row > [role='alert'] { margin: 0; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
+/* The native theme row repeats the heading already shown above the card. */
+.dshAppearance__theme [class*='_title'] { display: none; }
+/* Older theme rows use a 180px flex basis, which would wrap the third choice. */
+@container (min-width: 440px) {
+  .dshAppearance__theme [class*='_themeCube'] { flex-basis: 0; }
+}
+.dshAppearance__background { padding: 16px 0; }
 .dshAppearance__background p { font-size: 12px; color: var(--dsw-alias-label-tertiary); line-height: 1.6; margin: 0 0 12px; }
 .dshAppearance__background p[role='alert'] { color: var(--dsw-alias-state-error-primary); }
 .dshAppearance__backgroundActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -3674,7 +3772,8 @@ html[data-dsh-desktop-animation='off'] body .dshSettingRange__thumb::after { tra
   html:not([data-dsh-ui='vanilla']) body .dshSettingRange__visual { forced-color-adjust: none; --dsh-range-accent: Highlight; --dsh-range-rail: GrayText; --dsw-alias-label-tertiary: GrayText; }
 }
 .dshAppearance__materialTuning p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-tertiary); }
-.dshAppearance__backgroundRegion { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: 12px; }
+.dshAppearance__backgroundRegion { border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 12px; }
+.dshAppearance__backgroundRegion p { margin-bottom: 0; }
 .dshAppearance__backgroundRegion > label { font-size: 13px; }
 .dshAppearance__backgroundRegion input[type='checkbox'] { accent-color: var(--dsh-ui-accent); margin: 0 8px 0 0; vertical-align: middle; }
 
@@ -4181,6 +4280,7 @@ html body [role='dialog'][aria-modal='true']:has(> img) > button {
  * `._list.compactList{鈥` does not set a z-index at all, so there is nothing to
  * outrank there.
  */
+html body [data-menu-popup],
 html body [role='menu'],
 html body [data-menu-material][role='group'],
 html body [data-dockkit-tab-menu] {
@@ -4680,6 +4780,35 @@ html[data-dsh-desktop-animation='off'] .dshTb__updateSpinner { animation: none; 
 .dshTb__desktopStatusText { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .dshTb__desktopStatusText strong { color: var(--dsw-alias-label-primary); font-size: 16px; font-weight: 600; }
 .dshTb__desktopStatusText span { font-size: 12px; }
+.dshTb__releaseLink {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dshTb__releaseLink:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }
+.dshTb__sourceSelect {
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background-color: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.dshTb__desktopTransfer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dshTb__desktopTransfer progress { width: 100%; height: 8px; accent-color: var(--dsw-alias-brand-primary); }
 .dshTb__desktopVersions { margin: 0; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; }
 .dshTb__desktopVersions dd { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dshTb__releaseNotes { min-width: 0; }

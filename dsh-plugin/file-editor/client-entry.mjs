@@ -17,6 +17,21 @@ window.__ModuleLoader__.load({ id: ID, factory(require) {
     if (capability.availability === 'unavailable') return () => {}
     const offCapability = window.__DSH_CAPABILITIES__?.watch('file-editor', () => fileEditorObservation(ctx))
     const docs = createDocuments(ctx.remote.desktopFileEditor)
+    // A mode switch replaces the viewer, not the user's unsaved buffer.
+    const beforeUnload = event => { if (docs.unsettled()) { event.preventDefault(); event.returnValue = '' } }
+    window.addEventListener('beforeunload', beforeUnload)
+    const provider = createStateProvider(ctx, docs)
+    const offState = window.__DSH_UI_STATE__?.registerProvider('desktop-file-editor', provider)
+    const mount = child => installEditor(child, docs, provider)
+    const mode = window.__DSH_UI_MODE__
+    const offEditor = mode ? mode.mount(ctx, ['slots', 'sidebarRight', 'sessions'], mount) : mount(ctx)
+    return () => {
+      offCapability?.(); offState?.()
+      window.removeEventListener('beforeunload', beforeUnload)
+      return offEditor()
+    }
+  }
+  function installEditor(ctx, docs, provider) {
     const closeGuard = createCloseGuard(ctx.sidebarRight, docs)
     const style = document.createElement('style'); style.textContent = css; document.head.append(style)
     const useDoc = address => {
@@ -180,7 +195,6 @@ window.__ModuleLoader__.load({ id: ID, factory(require) {
     off.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: '@deepseek-ai/dsh-client-ui-sidebar-documentpreview', priority: -10,
     }, Title)))
-    const beforeUnload = event => { if (docs.unsettled()) { event.preventDefault(); event.returnValue = '' } }
     const keydown = event => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return
       const root = event.target.closest?.('[data-dsh-file-editor]')
@@ -188,16 +202,17 @@ window.__ModuleLoader__.load({ id: ID, factory(require) {
       event.preventDefault(); event.stopImmediatePropagation()
       void docs.get(root.getAttribute('data-dsh-file-editor')).save()
     }
-    window.addEventListener('beforeunload', beforeUnload)
     window.addEventListener('keydown', keydown, true)
-    const provider = createStateProvider(ctx, docs), capture = provider.capture
+    const capture = provider.capture
     provider.capture = () => {
       if (closeGuard.getSnapshot().request) throw Error(t('请先处理未保存文件的保存确认提示，再重启。'))
       return capture()
     }
-    off.push(window.__DSH_UI_STATE__?.registerProvider('desktop-file-editor', provider))
-    return () => { offCapability?.(); off.reverse().forEach(fn => fn?.()); style.remove();
-      window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('keydown', keydown, true) }
+    return () => {
+      provider.capture = capture
+      off.reverse().forEach(fn => fn?.()); style.remove()
+      window.removeEventListener('keydown', keydown, true)
+    }
   }
   return { inject: ['slots', 'sidebarRight', 'sessions', 'remote'], async apply(ctx) {
     const offRemote = await ctx.remote.$mount(contribution)

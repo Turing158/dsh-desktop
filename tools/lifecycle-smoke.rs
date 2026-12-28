@@ -112,6 +112,30 @@ pub fn install(app: &tauri::AppHandle) {
                                     let _ = window.close();
                                 }
                             }
+                            Some("minimize") => {
+                                if let Some(window) = app.get_webview_window("main") { let _ = window.minimize(); }
+                            }
+                            Some("memory-target") => {
+                                #[cfg(windows)]
+                                if let Some(window) = app.get_webview_window("main") {
+                                    let result_path = dir.join("memory-target.json");
+                                    let _ = window.with_webview(move |webview| {
+                                        use windows::core::Interface;
+                                        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_19;
+                                        let result = (|| -> windows::core::Result<i32> { unsafe {
+                                            let core = webview.controller().CoreWebView2()?.cast::<ICoreWebView2_19>()?;
+                                            let mut level = Default::default();
+                                            core.MemoryUsageTargetLevel(&mut level)?;
+                                            Ok(level.0)
+                                        } })();
+                                        let result = match result {
+                                            Ok(level) => serde_json::json!({"sequence":sequence,"level":level}),
+                                            Err(error) => serde_json::json!({"sequence":sequence,"error":error.to_string()}),
+                                        };
+                                        let _ = crate::maintenance::atomic_json(&result_path, &result);
+                                    });
+                                }
+                            }
                             Some("backend-stop") => {
                                 let process = app
                                     .state::<crate::state::Shared>()
